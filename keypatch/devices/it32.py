@@ -56,7 +56,7 @@ DEVICE = {
     "out_name": 'iT32_V9.1.2_key{key:04X}.bin',
     "container_builtin": True,
     "notes": (
-        "基于社区贡献者 ggssghatsys-beep 的 iT32 V1.18 1/1024 正式版（PR #3：五卡口群拍、八槽预设、全 16 组、1/1024 与佳能单灯手动功率回写修复）"
+        "基于社区贡献者 ggssghatsys-beep 的 iT32 V1.18 1/1024 逐组变焦版（群拍、预设、16 组、1/1024 和 24 mm 首格）"
         "叠加本工坊私有密钥 + 三层抗重放 + 7 份 X5 子固件同步字："
         "Settings 轮播新增独立 KEY 磁贴（关 / 开 / 抗重放）与 隐藏光控 开关（100% 保留原厂 Trigger Dist 引闪距离，零占用）；"
         "关(0) -> 原厂 50024/(ID+1)；开(1) -> SYNC=KEY^(ID&0x7F)；抗重放(2) -> 12B SPECK-64/128 滚动码 + 白化 + 24 位频偏 + 禁 0x1A 盲闪 + ATK 告警；"
@@ -114,7 +114,8 @@ SPEC = IT30ProSpec(
     poll_cache_off=0x0B,
     poll_mode_off=0x17,
     rf_state_addr=0x20000828,
-    cave_addr=0x080A3000,
+    # The standalone Zoom overlay occupies the former KEY cave.
+    cave_addr=0x080A6900,
     power_note='已由 PR #3 (ggssghatsys-beep) 正式版基线内置五卡口群拍、八槽预设、全 16 组与 1/1024 补丁。',
     pogo_id_va=0x080286CA,
     pogo_id_orig=bytes.fromhex('ae480078'),
@@ -130,8 +131,8 @@ SPEC = IT30ProSpec(
     ),
     ext=ITExtSpec(
         reset_main_lit_va=0x0800C2AC,
-        ext_cave_va=0x080A30C0,
-        ext_cave_size=36672,
+        ext_cave_va=0x080A69C0,
+        ext_cave_size=0x080AC000 - 0x080A69C0,
         step_m_va=0x0802E504,
         step_m_orig4=bytes.fromhex('40b1ff29'),
         mpwr_ram=0x20000B05,
@@ -295,8 +296,8 @@ def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, li
         "addr": BASE,
         "offset": 0,
         "before": "stock iT32 V1.18",
-        "after": "PR #3 baseline (%d chunks, %d B)" % (it32_pr3_delta.PR3_CHUNK_COUNT, it32_pr3_delta.PR3_DIFF_BYTES),
-        "desc": "应用 PR #3 (ggssghatsys-beep) iT32 V1.18 1/1024 正式版基线（五卡口群拍 + 八槽预设 + 16 组 + 佳能回写修复）",
+        "after": "Published group-zoom baseline (%d chunks, %d B)" % (it32_pr3_delta.PR3_CHUNK_COUNT, it32_pr3_delta.PR3_DIFF_BYTES),
+        "desc": "应用 ggssghatsys-beep 的 iT32 V1.18 逐组变焦发布版基线",
     }]
     return patched, pr3_entry + log
 
