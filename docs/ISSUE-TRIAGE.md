@@ -1,6 +1,6 @@
 # 问题整理
 
-盘点日期：2026-12-20。以 [开放 Issues](https://github.com/shengmojiaogexing/godox-firmware-lab/issues?q=is%3Aissue+is%3Aopen) 的最新回复为准。这里把相关问题放在一起追踪；相近的设备或现象不代表同一个问题。
+盘点日期：2026-12-26。以 [开放 Issues](https://github.com/shengmojiaogexing/godox-firmware-lab/issues?q=is%3Aissue+is%3Aopen) 的最新回复为准。这里把相关问题放在一起追踪；相近的设备或现象不代表同一个问题。
 
 ## 已有相关修复，待对应设备确认
 
