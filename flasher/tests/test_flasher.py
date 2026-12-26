@@ -1676,9 +1676,9 @@ class TestAntiBrickSafetyInterlocks(unittest.TestCase):
             with self.subTest(invalid=invalid):
                 tx = MockG3HidDevice(v2_mode=True)
                 reply = build_g3_frame(G3_RESP_PROBE_V2, invalid)
-                with patch.object(tx, "read_report", side_effect=[b"", reply]):
+                with patch.object(tx, "read_report", side_effect=[b""] + [reply] * 4):
                     self.assertEqual(probe_g3_device(tx), (True, ""))
-                with patch.object(tx, "read_report", side_effect=[b"", reply]):
+                with patch.object(tx, "read_report", side_effect=[b""] + [reply] * 4):
                     with self.assertRaisesRegex(G3ProtocolError, "型号 ID"):
                         G3Flasher(tx).flash(fw, v2_mode=True, force=True)
                 self.assertFalse(tx.prepared)

@@ -169,6 +169,53 @@ def probe_g3_device(
     return False, ""
 
 
+def _probe_g3_device_for_flash(
+    transport: HidTransport,
+    *,
+    timeout_ms: int = 420,
+) -> tuple[bool, str]:
+    """开刷前用四个 A0 轮次消费 G3 V2.0 的延迟响应流水线。
+
+    常规设备仍返回 A1。部分 G3 V2.0 bootloader 会把响应延后约三个
+    合法 OUT 报告，开刷前只发送两个 A0 会把 A1 留在流水线中，随后
+    cmd=0x00 会把残留 A1 当作当前响应并进入死等。这里专用于开刷复核，
+    保留公开探测函数的旧行为，逐轮读取并记录最后一个有效 A1。
+    """
+    for _ in range(16):
+        if not transport.read_report(timeout_ms=5):
+            break
+    else:
+        raise TransportError("G3 开刷探测前无法排空旧报告，请重新连接设备")
+
+    frame = build_g3_frame(G3_CMD_PROBE)
+    budget = max(80, int(timeout_ms))
+    last_id = ""
+    saw_v2 = False
+    for _ in range(4):
+        _send_report(transport, frame, "G3 开刷同步 A0")
+        deadline = time.monotonic() + budget / 4000.0
+        while time.monotonic() < deadline:
+            raw = transport.read_report(timeout_ms=20)
+            if not raw:
+                continue
+            parsed = parse_g3_response(raw)
+            if parsed is None:
+                continue
+            cmd, payload = parsed
+            if cmd != G3_RESP_PROBE_V2:
+                continue
+            saw_v2 = True
+            raw_id = payload[:32].split(b"\x00", 1)[0]
+            try:
+                dev_id = raw_id.decode("utf-8").strip()
+            except UnicodeDecodeError:
+                dev_id = ""
+            if dev_id and dev_id.isprintable() and sum(c.isascii() and c.isalnum() for c in dev_id) >= 2:
+                last_id = dev_id
+            break
+    return saw_v2, last_id
+
+
 class G3Flasher:
     """Godox G3 (USB HID IAP) 刷写状态机。"""
 
@@ -190,6 +237,7 @@ class G3Flasher:
         poll_ms: int = 400,
         cancel_check: Callable[[], bool] | None = None,
         heartbeat_cb: Callable[[float], None] | None = None,
+        return_probe: bool = False,
     ) -> tuple[int, bytes]:
         """等待并验证设备返回的 G3 ACK 帧（自动跳过残留的 0xA1 探针回包）。"""
         t0 = time.monotonic()
@@ -218,7 +266,7 @@ class G3Flasher:
                     last_unparsed = bytes(raw[:16])
                 continue
             resp_cmd, payload = parsed
-            if resp_cmd == G3_RESP_PROBE_V2:
+            if resp_cmd == G3_RESP_PROBE_V2 and not return_probe:
                 # 忽略残留握手包
                 continue
             return resp_cmd, payload
@@ -249,7 +297,7 @@ class G3Flasher:
         expected_v2 = v2_mode
         expected_id = (device_id or "").strip()
         report("init", 0, total_bytes, "正在开刷前实时复核 G3 硬件协议与型号 ID (A0 握手)...")
-        live_v2, live_id = probe_g3_device(self.tx, timeout_ms=420, retries=2)
+        live_v2, live_id = _probe_g3_device_for_flash(self.tx, timeout_ms=420)
         live_id = (live_id or "").strip()
 
         if expected_v2 is False and live_v2:
@@ -319,7 +367,7 @@ class G3Flasher:
         if cancel_check and cancel_check():
             raise G3ProtocolError("已在擦除前取消")
         _send_report(self.tx, build_g3_frame(G3_CMD_PREPARE), "G3 准备/擦除")
-        self._wait_ack(
+        prepare_ack = self._wait_ack(
             "准备/擦除 (cmd=0x00)",
             timeout_sec=erase_timeout,
             poll_ms=500,
@@ -327,12 +375,24 @@ class G3Flasher:
             heartbeat_cb=lambda sec: report(
                 "erase", 0, total_bytes, f"设备正在擦除 Flash，请勿断开 USB（已等待 {sec:.0f}s）..."
             ),
+            return_probe=bool(v2_mode),
         )
 
         # 5. cmd=0x02 开始写入（state 6 & 7）
         report("erase", 0, total_bytes, "设备擦除完成，发送开始传输指令 (cmd=0x02)...")
         _send_report(self.tx, build_g3_frame(G3_CMD_START), "G3 启动传输")
-        self._wait_ack("启动传输 (cmd=0x02)", timeout_sec=12.0, cancel_check=cancel_check)
+        start_ack = self._wait_ack(
+            "启动传输 (cmd=0x02)",
+            timeout_sec=12.0,
+            cancel_check=cancel_check,
+            return_probe=bool(v2_mode and prepare_ack[0] == G3_RESP_PROBE_V2),
+        )
+        pipeline = bool(v2_mode and prepare_ack[0] == G3_RESP_PROBE_V2)
+        if pipeline and start_ack[0] != G3_RESP_PROBE_V2:
+            raise G3ProtocolError(
+                "检测到 G3 V2.0 延迟响应后，启动阶段返回了非 A1 回包，"
+                f"实际为 0x{start_ack[0]:02X}，已停止流水线写入"
+            )
 
         # 6. 逐 1024B 块发送（state 8 & 9）
         report("write", 0, total_bytes, f"开始发送 {total_blocks} 块数据")
@@ -354,11 +414,26 @@ class G3Flasher:
                 _send_report(self.tx, pkt, f"{block_label} 分片 {sub + 1}/16")
 
             # 等该块 ACK
-            self._wait_ack(
+            block_ack = self._wait_ack(
                 f"第 {blk_idx + 1}/{total_blocks} 块",
                 timeout_sec=10.0,
                 cancel_check=cancel_check,
+                return_probe=pipeline,
             )
+            if pipeline:
+                expected = (
+                    G3_RESP_PROBE_V2 if blk_idx == 0 else
+                    G3_CMD_PREPARE if blk_idx == 1 else
+                    G3_CMD_START if blk_idx == 2 else
+                    (0x05, 0x09)
+                )
+                actual = block_ack[0]
+                valid = actual == expected if isinstance(expected, int) else actual in expected
+                if not valid:
+                    raise G3ProtocolError(
+                        f"G3 V2.0 延迟响应序列异常：第 {blk_idx + 1} 块收到 "
+                        f"0x{actual:02X}，期望 {expected!r}，已停止写入"
+                    )
             sent_bytes = min(total_bytes, (blk_idx + 1) * G3_BLOCK_SIZE)
             report(
                 "write",

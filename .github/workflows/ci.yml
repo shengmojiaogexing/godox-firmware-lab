@@ -73,7 +73,12 @@ jobs:
         run: python keypatch/verify_g3_cfn.py -v
 
       - name: Flasher & Studio security tests
-        run: python flasher/tests/test_flasher.py -v
+        run: |
+          python flasher/tests/test_flasher.py -v
+          python -m unittest flasher.tests.test_g3_pipeline -v
+
+      - name: Official firmware source regressions
+        run: python -m unittest studio.tests.test_fw_fetcher_sources -v
 
       - name: Local Studio commands, private exports and simulated USB updates
         run: |
