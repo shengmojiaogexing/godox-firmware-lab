@@ -3304,8 +3304,8 @@
             resolve({ ok: true, device: devId, matches: true, sha256: 'mock', size: 0 });
           } else if (p === '/api/android-trigger/info') {
             resolve({
-              ok: true, available: true, version: '3.0.0', filename: 'GodoxX3FloatingTrigger-debug.apk',
-              size: 5684120, sha256: fakeSha('apk-3.0.0'), download: '/api/android-trigger/apk',
+              ok: true, available: true, version: '4.4.0', filename: 'GodoxX3FloatingTrigger-debug.apk',
+              size: 32026660, sha256: fakeSha('apk-4.4.0'), download: '/api/android-trigger/apk',
               supports: [
                 'X3 / X2T / XProII 全系 (Type-C USB HID 亚毫秒手机直连引闪)',
                 'X3 Pro 全系 (BLE 蓝牙直连引闪)',
