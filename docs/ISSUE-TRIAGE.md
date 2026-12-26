@@ -35,7 +35,7 @@
 
 | 记录 | 当前判断 |
 | --- | --- |
-| [#109](https://github.com/shengmojiaogexing/godox-firmware-lab/issues/109) | G3 V2.0 的三包流水线滞后已有开放 PR [#112](https://github.com/shengmojiaogexing/godox-firmware-lab/pull/112) 覆盖。PR 的 CI 快照为成功，V480S 仍需实机确认，不能据此关闭 [#48]。 |
-| [#111](https://github.com/shengmojiaogexing/godox-firmware-lab/issues/111) | X3 Pro N V1.14 的官方固件内容校验和与 ZIP 成员名已有 PR #112 更新。未在本地下载官方包，保留合并后回归和用户复测。 |
+| [#109](https://github.com/shengmojiaogexing/godox-firmware-lab/issues/109) | G3 V2.0 的三包流水线滞后已由已合并的 [PR #112](https://github.com/shengmojiaogexing/godox-firmware-lab/pull/112) 修复。V480S 仍需实机确认，不能据此关闭 [#48]。 |
+| [#111](https://github.com/shengmojiaogexing/godox-firmware-lab/issues/111) | X3 Pro N V1.14 的官方固件内容校验和与 ZIP 成员名已由已合并的 PR #112 更新。保留 Studio 拉取复测和用户设备确认。 |
 | [#110](https://github.com/shengmojiaogexing/godox-firmware-lab/issues/110) | 预设重启后参数异常，当前开放 PR 摘要没有对应实现或回归证据，继续等待可复现条件。 |
-| [#112](https://github.com/shengmojiaogexing/godox-firmware-lab/pull/112) | 开放草稿 PR，未合并。涉及 G3 刷写、X3 Pro N 固件源、更新器默认版本和多份文档，本日不重复修改这些文件。 |
+| [#112](https://github.com/shengmojiaogexing/godox-firmware-lab/pull/112) | 已合并到 main。包含 G3 刷写、X3 Pro N 固件源、更新器默认版本、回归测试和文档整理。后续只保留设备实测与新问题跟踪。 |
