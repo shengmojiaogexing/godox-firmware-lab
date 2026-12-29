@@ -18,6 +18,15 @@
 
 </div>
 
+> [!IMPORTANT]
+> **📌 两个仓库怎么选？源码长期开放，安装包定期开放。**
+>
+> 🧪 **[主项目 · godox-firmware-lab](https://github.com/shengmojiaogexing/godox-firmware-lab)**：这里长期维护研究资料、源码、测试与构建脚本。不提供预编译程序、驱动安装包或开箱即用的运行环境。下载源码后请自行准备开发环境并构建。
+>
+> 📥 **[本轮安装包下载 · OpenFlash-Releases](https://github.com/shengmojiaogexing/OpenFlash-Releases/releases)**：**2026 年 12 月 29 日 — 2027 年 1 月 3 日 23:59（北京时间）**。展开 **Assets**，选择 Windows 安装版 / 便携版 EXE 或 Android APK。
+>
+> **到期后**，仅收起安装包子仓（下架安装包）。主仓和应用更新中心不受影响，非开放期访问子仓可能显示 404。
+
 ---
 
 > 📘 **只想快速上手？** 看独立易读版 **[QUICKSTART.md](QUICKSTART.md)**：查型号、更新工坊、重新生成并刷入固件、排错与术语，5 分钟看完。
