@@ -4,7 +4,7 @@
 
 **神牛固件研究工坊 · 查型号 / 更新工坊 / 制作固件 / 排查问题**
 
-[![GPL-3.0-or-later · V9.1.2-r7 · 127 个设备条目](docs/images/review-20261229/project.svg)](docs/设备清单.md)
+[![GPL-3.0-or-later · V9.1.2-r8 · 127 个设备条目](docs/images/review-20261229/project.svg)](docs/设备清单.md)
 
 [🏠 主项目首页](README.md)　·　[📱 设备清单](docs/设备清单.md)　·　[🧭 机内图标](docs/历史手册.md#icons)　·　[💬 QQ 群 546820728](README.md#group)
 

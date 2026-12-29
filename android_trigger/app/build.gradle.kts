@@ -12,8 +12,8 @@ android {
         applicationId = "io.github.shengmojiaogexing.openflashtrigger"
         minSdk = 26
         targetSdk = 34
-        versionCode = 19
-        versionName = "4.4.0"
+        versionCode = 20
+        versionName = "4.4.1"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

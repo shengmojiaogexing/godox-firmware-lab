@@ -521,7 +521,9 @@ class StudioApiTest(unittest.TestCase):
                         self.assertIn("主控 Gr 滑动选组", features[title])
                 if model in self.V100_GR:
                     self.assertIn("无需开启 Gr", features["TTL 发射"])
-                raw = studio_server._load_device(model).DEVICE.get("options", [])
+                device = studio_server._load_device(model).DEVICE
+                profile = studio_server._stock_profile(device, row["original_sha256"])
+                raw = profile.get("options", [])
                 opts = row.get("options", [])
                 self.assertEqual(controls(opts), json.loads(json.dumps(controls(raw))))
                 for opt in opts:
@@ -535,6 +537,21 @@ class StudioApiTest(unittest.TestCase):
                             self.assertIn("标准原版协议", desc)
                 text = json.dumps(row, ensure_ascii=False)
                 self.assertNotRegex(text, r"TTL协议|TTL Proto|仅 X3 / X3 Pro|独立 TTL 收发选择|Godox原版协议")
+
+    def test_x3pron_card_selects_stock_revision(self):
+        device = studio_server._load_device("x3pron").DEVICE
+        early, current = device["sha256"], device["alternate_sha256"]
+        for digest, selected, enabled in ((early, early, True), (current, current, False), (None, current, False)):
+            with self.subTest(digest=digest), patch.object(studio_server, "_device_ids", return_value=["x3pron"]), \
+                    patch.object(studio_server, "_cached_file_sha256", return_value=(bool(digest), 0, digest)):
+                row, = studio_server._device_rows()
+                opt = next(o for o in row["options"] if o["id"] == "native_ttl")
+                self.assertEqual(row["original_sha256"], selected)
+                self.assertIs(opt["default"], enabled)
+                self.assertEqual(row["firmware"]["matches"], bool(digest))
+                self.assertEqual("请勿开启" in opt["desc"], not enabled)
+                feature = next(f for f in row["feature_summary"]["added_features"] if f["name"] == "TTL 发射")
+                self.assertEqual(feature["effect"], opt["desc"])
 
     def test_ttl_legacy_content_display_is_non_mutating(self):
         device = {

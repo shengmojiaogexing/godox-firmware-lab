@@ -203,7 +203,7 @@ _TTL_BUILD_LABEL = "精准线性协议与测光修正"
 _TTL_BUILD = "生成固件时决定是否启用精准线性协议。关闭后使用标准原版协议。此机型没有机内切换入口。"
 
 
-def _ttl_menu_help(device_id: str, opt_ids: set[str]) -> tuple[str, str]:
+def _ttl_menu_help(device_id: str, opt_ids: set[str], info: dict) -> tuple[str, str]:
     """Return only the on-device controls this build can expose."""
     if device_id.startswith("v100"):
         return "在设置中选择，无需开启 Gr 选组。" + _TTL_MIXED, _TTL_RECEIVE
@@ -212,6 +212,8 @@ def _ttl_menu_help(device_id: str, opt_ids: set[str]) -> tuple[str, str]:
         tx = "生成时同时开启「TTL 发射」和「主控 Gr 滑动选组」后，可在设置中切换。"
         return (tx + _TTL_MIXED if "native_ttl" in opt_ids else ""), rx
     if device_id.startswith("x3") and opt_ids & {"canon_ttl", "native_ttl"}:
+        if device_id == "x3pron" and info.get("alternate_sha256") and info["alternate_sha256"] == info.get("sha256"):
+            return ("新版 V1.14 保留原厂热靴，请勿开启此项。仅早期 V1.14 支持通过触摸屏入口切换。" + _TTL_MIXED), ""
         requirement = "和触摸屏入口" if device_id.startswith("x3pro") else ""
         return f"生成时开启「TTL 发射」{requirement}后，可在设置中切换发射协议，关机后保留选择。" + _TTL_MIXED, ""
     return "", ""
@@ -221,7 +223,7 @@ def _studio_ttl_info(device_id: str, info: dict) -> dict:
     """Adapt display copy only. Never mutate DEVICE or change build options."""
     opts = info.get("options") or []
     opt_ids = {o.get("id") for o in opts if isinstance(o, dict)}
-    tx, rx = _ttl_menu_help(device_id, opt_ids)
+    tx, rx = _ttl_menu_help(device_id, opt_ids, info)
     if not (tx or rx or "native_ttl" in opt_ids):
         return info
 
@@ -337,7 +339,7 @@ def _build_feature_summary(device_id: str, kind: str, info: dict) -> dict:
             "effect": "在原生「设置 -> 设备信息」页 Model / Firmware 两行下方新增一行实时电量，复用原版 permille 链路换算百分比，整数去抖（仅百分比变化才重绘）；不新增采样、不改电压门限、不改电池图标，原版电量显示（图标 + 分档）100% 完好保留。",
         })
 
-    tx, rx = _ttl_menu_help(device_id, opt_ids)
+    tx, rx = _ttl_menu_help(device_id, opt_ids, info)
     if tx:
         features.append({"name": _TTL_TX, "effect": tx})
     elif "native_ttl" in opt_ids:
@@ -399,12 +401,13 @@ def _device_rows() -> list[dict]:
             mod = None
         if mod is None:
             continue
-        info = _studio_ttl_info(device_id, getattr(mod, "DEVICE", {}) or {})
+        info = getattr(mod, "DEVICE", {}) or {}
         fb = _FALLBACK_META.get(device_id, {})
         image = info.get("image", "")
         abs_path = _resolve(image)
         present, size, actual = _cached_file_sha256(abs_path)
         info = _stock_profile(info, actual or info.get("alternate_sha256"))
+        info = _studio_ttl_info(device_id, info)
         expected = info.get("sha256")
         matches = bool(present and expected and actual == expected)
         src_entry = sources.get(device_id) or {}
@@ -2172,7 +2175,7 @@ class Handler(BaseHTTPRequestHandler):
                 REPO, "android_trigger", "out", "GodoxX3FloatingTrigger-debug.apk"
             )
             gradle_path = os.path.join(REPO, "android_trigger", "app", "build.gradle.kts")
-            app_version = getattr(ofs_updater, "CORE_VERSION_ANDROID", "4.4.0")
+            app_version = getattr(ofs_updater, "CORE_VERSION_ANDROID", "4.4.1")
             if os.path.isfile(gradle_path):
                 try:
                     with open(gradle_path, "r", encoding="utf-8") as _gfh:

@@ -46,9 +46,9 @@ object UpdateManager {
         Thread {
             try {
                 val core = try {
-                    activity.packageManager.getPackageInfo(activity.packageName, 0).versionName ?: "4.4.0"
+                    activity.packageManager.getPackageInfo(activity.packageName, 0).versionName ?: "4.4.1"
                 } catch (_: Throwable) {
-                    "4.4.0"
+                    "4.4.1"
                 }
                 val py = Python.getInstance().getModule("mobile_studio_api")
                 val json = py.callAttr("update_check_json", activity.filesDir.absolutePath, core).toString()
@@ -111,7 +111,7 @@ object UpdateManager {
             }
             val coreUpd = d.optJSONObject("core_update")
             if (coreUpd != null && coreUpd.length() > 0) {
-                showAnnouncements(activity, anns, onDone = { promptCore(activity, coreUpd, d.optString("core_version", "4.4.0")) })
+                showAnnouncements(activity, anns, onDone = { promptCore(activity, coreUpd, d.optString("core_version", "4.4.1")) })
             } else {
                 showAnnouncements(activity, anns)
             }
