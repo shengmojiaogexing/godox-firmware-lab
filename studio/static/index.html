@@ -150,7 +150,6 @@
               <button class="btn btn-soft btn-sm" id="btn-identify-stock" type="button">
                 <span data-ico="upload" data-size="14"></span>识别原厂固件
               </button>
-              <button class="btn btn-ghost btn-sm" id="btn-rehearse" type="button">多灯练习</button>
               <button class="btn btn-ghost btn-sm" id="btn-device-kits" type="button">常用组合</button>
               <button class="btn btn-ghost btn-sm" id="btn-select-all" type="button">
                 <span data-ico="checkCircle" data-size="14"></span>
@@ -162,6 +161,13 @@
               </button>
             </div>
           </header>
+          <div class="engine-strip">
+            <div class="engine-pick" role="group" aria-label="固件版本">
+              <button type="button" data-engine="openflash" aria-pressed="true">OpenFlash</button>
+              <button type="button" data-engine="luma" aria-pressed="false">LumaFlash 并行版</button>
+            </div>
+            <span class="engine-note" id="engine-note" aria-live="polite">当前使用 OpenFlash。切换版本会保留已选机型。</span>
+          </div>
           <div class="device-filter-bar" id="device-filter-bar">
             <div class="device-search-wrap">
               <span class="search-ico" data-ico="search" data-size="14"></span>
@@ -171,6 +177,7 @@
               </button>
             </div>
             <div class="device-filter-chips" id="device-filter-chips" role="group">
+              <button type="button" class="filter-pill hidden" id="filter-luma" data-filter="luma">仅并行版</button>
               <button type="button" class="filter-pill is-active" data-filter="all">全部</button>
               <button type="button" class="filter-pill" data-filter="x3">X3</button>
               <button type="button" class="filter-pill" data-filter="x2t">X2T</button>
@@ -470,6 +477,7 @@
           <div class="hub-title">
             <span class="hub-ico" data-ico="sliders" data-size="16"></span>
             <h2>统一刷机配置</h2>
+            <span id="fl-edition" class="pill">OpenFlash</span>
             <span class="pill mono" id="fl-watch-pill">自动侦测中</span>
           </div>
           <div class="hub-actions">

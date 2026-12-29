@@ -106,6 +106,9 @@
     deviceFilter: 'all',
     deviceQuery: '',
     deviceOptions: {},
+    access: {allowed: false, qq_group: '546820728'},
+    edition: "openflash",
+    changingEdition: false,
     compactOptions: (function () {
       try { return window.localStorage.getItem('godox_compact_opts') !== '0'; }
       catch (e) { return true; }
@@ -394,6 +397,7 @@
   function deviceSeriesMatch(dev, filter) {
     if (!filter || filter === 'all') return true;
     var fw = dev.firmware || {};
+    if (filter === 'luma') return dev.edition === 'luma';
     if (filter === 'selected') return state.selected.has(dev.id);
     if (filter === 'ready') return !!(fw.present && fw.matches);
     var hay = (String(dev.id || '') + ' ' + String(dev.model || '') + ' ' + String(dev.name || '')).toLowerCase();
@@ -427,6 +431,20 @@
 
   function deviceInGroup(dev, groupKey) {
     return groupKey === 'trigger' ? dev.kind === 'trigger' : dev.kind !== 'trigger';
+  }
+
+  function openRuntimeAccess() {
+    openModal('<div class="modal-head"><h3>需要 QQ 群授权</h3><p>软件下载保持公开。固件生成、并行版切换和刷写功能需要本轮授权码。</p></div><div class="modal-body"><p>请加入 QQ 群 <b>546820728</b> 获取当前授权码。</p><input class="modal-input" id="runtime-access-code" maxlength="40" placeholder="输入授权码" autocomplete="off"><p class="modal-error hidden" id="runtime-access-error"></p><div class="modal-actions"><button class="btn btn-primary" id="runtime-access-submit">验证并继续</button></div></div>');
+    var input = $('runtime-access-code'), error = $('runtime-access-error'), button = $('runtime-access-submit');
+    button.onclick = function () {
+      var code = input.value.trim(); if (!code) { error.textContent = '请输入授权码'; error.classList.remove('hidden'); return; }
+      button.disabled = true; error.classList.add('hidden');
+      apiPost('/api/access/verify', {code: code}).then(function () { state.access.allowed = true; closeModal(); updateSelectionUI(); toast('success', '授权成功', '本轮功能已开放。'); }).catch(function (err) { error.textContent = err.message || '授权失败'; error.classList.remove('hidden'); button.disabled = false; });
+    };
+  }
+
+  function checkRuntimeAccess() {
+    return apiGet('/api/access').then(function (data) { state.access = Object.assign(state.access, data); updateSelectionUI(); return data; }).catch(function () { state.access.allowed = false; updateSelectionUI(); return state.access; });
   }
 
   function deviceCaps(dev, opts) {
@@ -474,7 +492,7 @@
               '<span class="device-ver mono">' + esc(deviceExpectedProtocol(dev)) +
                 (dev.stock_version ? ' · 原厂 ' + esc(dev.stock_version) : '') + '</span>' +
               '<span class="device-ver-patched mono" title="刷入补丁后的机内显示版本号">→ ' + esc(pVer) + '</span>' +
-              contribBadgeHtml(dev, false) +
+              editionTag(dev) + contribBadgeHtml(dev, false) +
               (devOpts.length ? '<span class="device-opt-tag" title="该设备支持 ' + devOpts.length + ' 项可选固件增强">+' + devOpts.length + ' 增强</span>' : '') +
             '</div>' +
           '</div>' +
@@ -673,10 +691,10 @@
       }).join(' / ')) : '—';
     }
     if (els.btnGenerate) {
-      els.btnGenerate.disabled = !(n > 0 && state.key.valid) || state.generating;
+      els.btnGenerate.disabled = !(n > 0 && state.key.valid) || state.generating || !state.access.allowed;
     }
     if (els.btnDirectFlash) {
-      els.btnDirectFlash.disabled = !(n >= 1 && state.key.valid) || state.generating;
+      els.btnDirectFlash.disabled = !(n >= 1 && state.key.valid) || state.generating || !state.access.allowed;
       var dfLbl = $('direct-flash-label');
       if (dfLbl) {
         dfLbl.textContent = n > 1 ? ('导入自动连刷队列 (' + n + ' 台)') : '免导出 · 一键直刷';
@@ -964,7 +982,7 @@
     root.innerHTML =
       '<div class="dev-options-head">' +
         '<div class="dev-options-head-left">' +
-          '<span class="dev-options-title">设备增强选项</span>' +
+          '<span class="dev-options-title">设备增强选项' + (state.edition === 'luma' ? ' · 并行版' : '') + '</span>' +
           '<span class="dev-options-hint">' + (state.compactOptions ? '简洁样式（悬停看说明）' : '详情模式 · 默认与原厂一致') + '</span>' +
         '</div>' +
         '<button type="button" class="dev-options-mode-btn" id="dev-opt-mode-toggle" aria-pressed="' + (state.compactOptions ? 'true' : 'false') + '">' +
@@ -1877,88 +1895,6 @@
     };
   }
 
-  function rehearsalDialog() {
-    var chosen = Array.from(state.selected).map(deviceById).filter(Boolean);
-    var txList = state.devices.filter(function (d) { return d.kind === 'trigger'; });
-    var rxList = state.devices.filter(function (d) { return d.kind === 'flash' && !/^(xr|x1r)/.test(d.id); });
-    if (state.mock || !txList.length || !rxList.length) {
-      toast('info', '请连接本地工坊后再练习', ''); return;
-    }
-    var tx = chosen.find(function (d) { return txList.includes(d); }) || deviceById('x3pros') || txList[0];
-    var lamps = chosen.filter(function (d) { return rxList.includes(d); }).slice(0, 6);
-    if (!lamps.length) lamps = [deviceById('ad100proii') || rxList[0], deviceById('v1mids') || rxList[1] || rxList[0]];
-    openModal('<div class="modal-head"><h3>多灯练习</h3>' +
-      '<p>模拟原厂无线模式，按频道和 ID 判断响应。不会连接设备或实际出光，不预测曝光。</p></div>' +
-      '<div class="modal-body" id="rehearsal"><div id="practice-tx"></div><div id="practice-lamps"></div>' +
-      '<div class="stock-choice"><button class="btn btn-ghost btn-xs" id="practice-add">＋ 加一组灯</button>' +
-      '<button class="btn btn-ghost btn-xs" id="practice-sync">对齐频道和 ID</button></div>' +
-      '<div class="stock-choice"><span id="practice-summary" aria-live="polite">调整参数后模拟试闪</span>' +
-      '<button type="button" class="btn btn-primary btn-sm" id="practice-run">模拟试闪</button></div></div>');
-    var area = $('rehearsal'), list = $('practice-lamps'), run = $('practice-run'), add = $('practice-add');
-    var summary = $('practice-summary'), revision = 0;
-    area.closest('.modal-card').classList.add('practice-dialog');
-    function changed() {
-      revision++;
-      summary.textContent = '调整参数后模拟试闪';
-      list.querySelectorAll('output').forEach(function (out) { out.textContent = ''; });
-      list.querySelectorAll('.practice-row').forEach(function (el, n) {
-        el.classList.remove('lit');
-        el.querySelector('b').textContent = 'ABCDEF'[n];
-        el.querySelector('button').disabled = list.children.length === 1;
-      });
-      add.disabled = list.children.length >= 6;
-    }
-    function row(dev, isTx) {
-      var el = document.createElement('div');
-      el.className = 'practice-row';
-      el.innerHTML = '<b>' + (isTx ? '主' : '灯') + '</b><select aria-label="机型" class="p-model"></select>' +
-        '<label>CH<input type="number" class="p-ch" min="1" max="32" value="1" required></label>' +
-        '<label>ID<input type="number" class="p-id" min="0" max="99" value="5" required></label>' +
-        (isTx ? '<span>引闪器</span>' : '<select aria-label="功率" class="p-power"></select><button type="button" aria-label="移除这组灯">×</button><output></output>');
-      (isTx ? txList : rxList).forEach(function (d) {
-        el.querySelector('select').add(new Option(d.model || d.name, d.id, false, dev.id === d.id));
-      });
-      if (!isTx) {
-        ['OFF','1/1','1/2','1/4','1/8','1/16','1/32','1/64','1/128'].forEach(function (power) {
-          el.querySelector('.p-power').add(new Option(power, power, false, power === '1/16'));
-        });
-        el.querySelector('button').onclick = function () { el.remove(); changed(); };
-      }
-      (isTx ? $('practice-tx') : list).appendChild(el);
-      return el;
-    }
-    var master = row(tx, true);
-    lamps.forEach(function (d) { row(d, false); });
-    changed();
-    function align(el) {
-      ['.p-ch', '.p-id'].forEach(function (key) { el.querySelector(key).value = master.querySelector(key).value; });
-    }
-    add.onclick = function () { align(row(lamps[0], false)); changed(); };
-    $('practice-sync').onclick = function () { Array.from(list.children).forEach(align); changed(); };
-    area.oninput = changed;
-    function read(el) {
-      var level = el.querySelector('.p-power');
-      return {device_id: el.querySelector('.p-model').value, channel: el.querySelector('.p-ch').valueAsNumber,
-        rf_id: el.querySelector('.p-id').valueAsNumber, power: level ? level.value : '1/16'};
-    }
-    run.onclick = async function () {
-      var invalid = area.querySelector('input:invalid');
-      if (invalid) { invalid.reportValidity(); return; }
-      run.disabled = true;
-      var id = ++revision;
-      try {
-        var result = await apiPost('/api/sim/rehearsal', {trigger: read(master), lamps: Array.from(list.children).map(read)});
-        if (id !== revision || !area.isConnected) return;
-        result.results.forEach(function (r, i) {
-          list.children[i].classList.toggle('lit', r.fired);
-          list.children[i].querySelector('output').textContent = r.message;
-        });
-        summary.textContent = result.results.filter(function (r) { return r.fired; }).length + ' / ' + list.children.length + ' 组响应';
-      } catch (err) { if (id === revision) summary.textContent = err.message; }
-      finally { run.disabled = false; }
-    };
-  }
-
   var kitStorage = 'openflash.deviceKits.v1';
   function deviceKitDialog() {
     var kits;
@@ -2247,7 +2183,8 @@
   }
 
   function generate() {
-    if (state.generating) return;
+    if (!state.access.allowed) { openRuntimeAccess(); return; }
+    if (state.generating || state.changingEdition) return;
     if (!state.selected.size) { toast('warning', '还没有选择设备', '请至少勾选一台设备。'); return; }
     if (!state.key.valid) { toast('warning', '密钥不合法', '请输入合法的 4 位十六进制密钥。'); return; }
     var hasAutoFetch = Array.from(state.selected).some(function (id) {
@@ -2266,6 +2203,7 @@
       container: els.optContainer ? els.optContainer.checked : false,
       auto_fetch: true
     };
+    body.edition = state.edition;
     var activeOpts = collectNonDefaultOptions();
     if (activeOpts) body.options = activeOpts;
     apiPost('/api/generate', body).then(function (data) {
@@ -2449,7 +2387,7 @@
           '<div class="file-card-head" role="button" tabindex="0" aria-expanded="false" ' +
             'title="点击展开完整信息">' +
             '<div class="file-name-wrap">' +
-              '<div class="file-kind">' + esc(f.name || f.device) + '</div>' +
+              '<div class="file-kind">' + esc(f.name || f.device) + ' · ' + (f.edition === 'luma' ? 'LumaFlash' : 'OpenFlash') + '</div>' +
               '<div class="file-name mono">' + esc(f.filename) + '</div>' +
             '</div>' +
             '<div class="file-head-meta">' +
@@ -2592,7 +2530,7 @@
   function historyFileChip(build, file) {
     var href = build.id ? '/api/builds/' + encodeURIComponent(build.id) + '/' + encodeURIComponent(file.filename) : '#';
     return '<a class="file-chip" href="' + esc(href) + '" download data-mock-link="' + (state.mock ? '1' : '') + '">' +
-      '<span>' + esc(file.device || '') + '</span><span class="mono">' + esc(file.filename || '') + '</span></a>';
+      '<span>' + esc(file.device || '') + (file.edition === 'luma' ? ' · LF' : '') + '</span><span class="mono">' + esc(file.filename || '') + '</span></a>';
   }
 
   function historyItemHtml(b) {
@@ -2679,6 +2617,58 @@
   }
 
   /* -------------------------------------------------------- 数据加载 */
+  var optionBanks = {openflash: {}, luma: {}};
+  function editionTag(dev) {
+    // 并行版来源沿用 T.hiery 既有的贡献者徽章，固件卡片保持同一套信息层级。
+    if (dev.edition === 'luma') return '';
+    if (state.edition !== 'luma') return '';
+    return '<span class="engine-tag">OpenFlash' +
+      (dev.id === 'ad200' || dev.id === 'ad200a' ? ' · 固定' : '') + '</span>';
+  }
+
+  function switchEdition(next) {
+    if (state.mock) { toast('info', '请使用本地工坊切换版本', ''); return; }
+    if (!state.access.allowed) { openRuntimeAccess(); return; }
+    if (next === state.edition || state.changingEdition) return;
+    if (state.loading || state.generating || state.fetchingFirmware || flasherIsJobActive()) {
+      toast('warning', '当前任务完成后再切换', ''); return;
+    }
+    pauseAutoFlash();
+    state.changingEdition = true;
+    var previous = state.edition;
+    var note = $('engine-note');
+    note.textContent = '正在核对版本与机型…';
+    apiGet('/api/devices?edition=' + next).then(function (data) {
+      if (data.edition !== next || !data.devices.length) throw new Error('工坊版本不匹配');
+      if (state.generating || flasherIsJobActive() || state.loading) throw new Error('当前有任务，请完成后再切换');
+      data.devices.forEach(function (dev) {
+        var old = deviceById(dev.id);
+        if (dev.edition !== 'luma' && (!old || old.edition !== 'luma')) return;
+        optionBanks[previous][dev.id] = state.deviceOptions[dev.id] || {};
+        state.deviceOptions[dev.id] = optionBanks[next][dev.id] || {};
+        appliedPowerRanges.delete(dev.id);
+      });
+      state.edition = next;
+      state.devices = data.devices;
+      document.querySelectorAll('[data-engine]').forEach(function (b) {
+        b.setAttribute('aria-pressed', String(b.dataset.engine === next));
+      });
+      $('filter-luma').classList.toggle('hidden', next !== 'luma');
+      $('fl-edition').textContent = next === 'luma' ? '并行版 · Pro / Pro A 固定 OpenFlash' : 'OpenFlash';
+      note.textContent = next === 'luma'
+        ? 'iT30 Pro、X3 Pro、V100、AD200 初代及 Pro II、V860 III 使用并行版。AD200 Pro、Pro A 和其他设备仍用 OpenFlash。'
+        : '当前使用 OpenFlash。切换版本会保留已选机型。';
+      if (state.deviceFilter === 'luma' && next !== 'luma') resetDeviceFilter();
+      else renderDevices();
+      renderFlasherDirectOptions();
+      renderFlasherQueue();
+      renderFlasherCompatibility();
+    }).catch(function (err) {
+      note.textContent = '当前使用 ' + (state.edition === 'luma' ? 'LumaFlash 并行版' : 'OpenFlash');
+      toast('error', '版本切换失败', err.message);
+    }).finally(function () { state.changingEdition = false; });
+  }
+
   function loadDevices() {
     state.loading = true;
     if (els.devicesGrid) {
@@ -2687,7 +2677,7 @@
         '<div class="skeleton-card"></div><div class="skeleton-card"></div><div class="skeleton-card"></div>' +
         '</div></div>';
     }
-    return apiGet('/api/devices').then(function (data) {
+    return apiGet(state.edition === 'luma' ? '/api/devices?edition=luma' : '/api/devices').then(function (data) {
       state.devices = data.devices || [];
       state.keyRules = data.key_rules || null;
       var ids = {};
@@ -2859,7 +2849,9 @@
   function bindEvents() {
     if ($('btn-identify-stock')) $('btn-identify-stock').onclick = identifyStockDialog;
     if ($('btn-device-kits')) $('btn-device-kits').onclick = deviceKitDialog;
-    if ($('btn-rehearse')) $('btn-rehearse').onclick = rehearsalDialog;
+    document.querySelectorAll('[data-engine]').forEach(function (button) {
+      button.onclick = function () { switchEdition(button.dataset.engine); };
+    });
     if (els.btnRefresh) els.btnRefresh.addEventListener('click', function () {
       els.btnRefresh.classList.add('spinning');
       bootData();
@@ -5784,7 +5776,8 @@
   }
 
   function flasherRunDirect(explicitDeviceId, explicitUsbId, devOpts, userConfirmed) {
-    if (flasherIsJobActive()) return;
+    if (!state.access.allowed) { openRuntimeAccess(); return; }
+    if (state.changingEdition || flasherIsJobActive()) return;
     if (!isFlasherUnifiedReady()) {
       toast('warning', '请先配置统一密钥', '请输入 1-4 位十六进制密钥，或切换为「原厂固件恢复」。');
       return;
@@ -5857,6 +5850,14 @@
       force: !!($('fl-opt-force') && $('fl-opt-force').checked),
       auto_fetch: true
     };
+    if (state.edition === 'luma' && body.mode === 'patch') {
+      body.edition = 'luma';
+      var chosen = deviceById(devId);
+      if (chosen && chosen.edition === 'luma' && state.selected.has(devId)) {
+        // Match the wizard exactly, including defaults such as USB and LED being off.
+        delete body.unified_config;
+      }
+    }
     if (devOpts) body.options = devOpts;
     var btnStart = $('btn-fl-start');
     if (btnStart) btnStart.disabled = true;
@@ -6171,7 +6172,7 @@
       setStatus('loading', '连接中');
     }
 
-    bootData();
+    checkRuntimeAccess().finally(function () { bootData(); });
     updateSelectionUI();
     var viewParam = '';
     try { viewParam = new URLSearchParams(window.location.search).get('view') || ''; } catch (e) {}

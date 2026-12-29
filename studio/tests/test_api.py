@@ -43,6 +43,11 @@ for path in (STUDIO, KEYPATCH):
 
 import server as studio_server  # noqa: E402
 
+# 回归测试代表已经通过 QQ 群授权的桌面用户。授权轮换与 HTTP 403 闸门在
+# openflash_server.test_access 中单独覆盖，避免旧的生成/刷写用例被运行策略改变。
+_TEST_ACCESS_PATCH = patch.object(studio_server, "_require_runtime_access", lambda: None)
+_TEST_ACCESS_PATCH.start()
+
 
 def request(port, path, method="GET", data=None, headers=None, timeout=60):
     """返回 (status, body_bytes, headers)。"""

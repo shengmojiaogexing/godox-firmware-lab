@@ -546,3 +546,27 @@ def _main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(_main())
+
+# ---- Runtime access authorization ----
+def access_file(root: str | None = None) -> str:
+    return os.path.join(openflash_root(root), "access.json")
+
+def access_state(root: str | None = None) -> dict[str, Any]:
+    return _read_json(access_file(root), {}) or {}
+
+def access_allowed(root: str | None = None) -> bool:
+    item = access_state(root)
+    return bool(item.get("token") and int(item.get("valid_until", 0) or 0) > int(time.time()))
+
+def authorize_access(code: str, platform: str = "windows", root: str | None = None, client_id: str = "local") -> dict[str, Any]:
+    payload = json.dumps({"code": str(code).strip(), "platform": platform, "client_id": client_id}, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(UPDATE_BASE + "/api/v1/access/verify", data=payload,
+        headers={"User-Agent": _UA, "Content-Type": "application/json"}, method="POST")
+    with urllib.request.urlopen(req, timeout=12) as resp:
+        data = json.loads(resp.read(_MAX_MANIFEST_BYTES).decode("utf-8"))
+    if not data.get("ok") or not data.get("token"):
+        raise ValueError(data.get("error", "授权码无效"))
+    if root:
+        set_data_dir(root)
+    _write_json_atomic(access_file(root), data)
+    return data

@@ -707,6 +707,48 @@ def _build_zip(build_dir: str, build_id: str) -> str:
     return zip_path
 
 
+def _edition(value):
+    if value not in ("openflash", "luma"):
+        raise ApiError("未知固件版本，请重新选择")
+    return value
+
+
+def _use_parallel(edition, device_id):
+    if edition == "openflash":
+        return False
+    from parallel import enabled
+    return enabled(edition, device_id)
+
+
+def _parallel_rows():
+    from parallel import catalog
+    try:
+        profiles = catalog()
+    except ValueError as exc:
+        raise ApiError(str(exc), status=503) from exc
+    rows = _device_rows()
+    for row in rows:
+        did = row["id"]
+        if not _use_parallel("luma", did):
+            continue
+        if did not in profiles:
+            raise ApiError("并行版缺少机型 " + did, status=503)
+        profile = profiles[did]
+        row.update(edition="luma", contributor=profile.get("contributor") or "LumaFlash",
+                   options=profile["options"], notes=profile.get("notes", ""),
+                   usage=profile.get("usage", {}), out_size=profile.get("out_size"),
+                   out_name=profile["out_name"], feature_summary=_build_feature_summary(did, row["kind"], profile))
+    return rows
+
+
+def _parallel_build(did, source, key, secret, fingerprint, options, unified=None):
+    import parallel
+    try:
+        return parallel.build(did, source, key, secret, fingerprint, options, unified)
+    except (ValueError, OSError, RuntimeError) as exc:
+        raise ApiError(f"{did} 并行版生成中止：{exc}") from exc
+
+
 def _apply_patch(mod, src: bytes, key: int, options: dict | None, ar_secret: str):
     """批量导出与内存直刷共用同一次选项校验，不以默认值重试失败的构建。"""
     info = _stock_profile(mod.DEVICE, _sha256(src))
@@ -754,6 +796,7 @@ def _validate_unified_config(cfg: dict) -> None:
 
 
 def api_generate(payload: dict, builds_dir: str) -> dict:
+    edition = _edition(payload.get("edition", "openflash"))
     key = _parse_key(payload.get("key"))
     ar_secret = antireplay.normalize_ar_secret(payload.get("ar_secret"))
     ar_security = antireplay.classify_ar_secret(ar_secret)
@@ -831,14 +874,21 @@ def api_generate(payload: dict, builds_dir: str) -> dict:
                 expected = _stock_profile(info, _sha256(src)).get("sha256")
                 if expected and _sha256(src) != expected:
                     raise ApiError("%s 的原版固件 sha256 不匹配，拒绝打补丁" % device_id)
-                patched, patch_log, norm_opts = _apply_patch(
-                    mod, src, key, (options_map or {}).get(device_id), ar_secret
-                )
-                fname, cname = common.format_output_names(info, key, norm_opts, ar_security["fingerprint"])
+                use_luma = _use_parallel(edition, device_id)
                 extra_files = []
                 verify_results = []
                 warnings = []
-                if do_verify:
+                requested = (options_map or {}).get(device_id)
+                if use_luma:
+                    patched, result = _parallel_build(
+                        device_id, src, key, ar_secret, ar_security["fingerprint"], requested)
+                    patch_log, norm_opts = result["log"], result["options"]
+                    fname, cname = result["filename"], result["container"]
+                    verify_results = _normalize_verify(result["checks"])
+                else:
+                    patched, patch_log, norm_opts = _apply_patch(mod, src, key, requested, ar_secret)
+                    fname, cname = common.format_output_names(info, key, norm_opts, ar_security["fingerprint"])
+                if do_verify and not use_luma:
                     verifier = getattr(mod, "verify", None)
                     if verifier is None:
                         raise ApiError("%s 未提供 verify()，已中止导出" % device_id)
@@ -868,6 +918,7 @@ def api_generate(payload: dict, builds_dir: str) -> dict:
 
                 files.append({
                     "device": device_id,
+                    "edition": "luma" if use_luma else "openflash",
                     "name": info.get("name", device_id),
                     "filename": fname,
                     "size": len(patched),
@@ -888,6 +939,7 @@ def api_generate(payload: dict, builds_dir: str) -> dict:
         manifest = {
             "id": build_id,
             "studio_version": VERSION,
+            "edition": edition,
             "created": created,
             "key": _key_obj(key),
             "ar_security": ar_security,
@@ -931,7 +983,7 @@ def api_builds(builds_dir: str, limit: int = 20) -> list[dict]:
             "verify": manifest.get("verify"),
             "container": manifest.get("container"),
             "files": [
-                {"device": f.get("device"), "name": f.get("name"),
+                {"device": f.get("device"), "name": f.get("name"), "edition": f.get("edition", "openflash"),
                  "filename": f.get("filename"), "size": f.get("size"),
                  "sha256": f.get("sha256"),
                  "download": f.get("download")}
@@ -1686,6 +1738,7 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if method == "POST" and path == "/api/flasher/start":
+            _require_runtime_access()
             body = self._read_json()
             token = (body.get("token") or "").strip()
             build_id = (body.get("build_id") or "").strip()
@@ -1768,6 +1821,7 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if method == "POST" and path == "/api/flasher/direct-flash":
+            _require_runtime_access()
             # 免导出内存中一键直刷：支持统一配置自动翻译选项 + 防变砖实时硬件核验与人工确认闸门
             from flasher.auto_match import map_unified_options, match_connected_device
 
@@ -1795,6 +1849,7 @@ class Handler(BaseHTTPRequestHandler):
             queue_ids = [str(x) for x in (body.get("queue") or []) if x]
             done_ids = [str(x) for x in (body.get("done") or []) if x]
 
+            edition = _edition(body.get("edition", "openflash"))
             catalog_rows = _device_rows()
             known = {row["id"]: row for row in catalog_rows}
 
@@ -1852,8 +1907,9 @@ class Handler(BaseHTTPRequestHandler):
             mod = _load_device(device_id)
             info = dict(getattr(mod, "DEVICE", {}) or {})
             # 合并统一配置（统一配置作为基底，显式 options 覆盖）
+            use_luma = mode == "patch" and _use_parallel(edition, device_id)
             dev_opts: dict | None = None
-            if unified_cfg:
+            if unified_cfg and not use_luma:
                 dev_opts = map_unified_options(info, unified_cfg)
             if explicit_opts:
                 dev_opts = {**(dev_opts or {}), **explicit_opts}
@@ -1880,8 +1936,13 @@ class Handler(BaseHTTPRequestHandler):
                     raw_ar_sec = unified_cfg.get("ar_secret")
                 ar_secret = antireplay.normalize_ar_secret(raw_ar_sec)
                 ar_security = antireplay.classify_ar_secret(ar_secret)
-                out_bytes, _, norm_opts = _apply_patch(mod, src, key_val, dev_opts, ar_secret)
-                fname, _ = common.format_output_names(info, key_val, norm_opts, ar_security["fingerprint"])
+                if use_luma:
+                    out_bytes, result = _parallel_build(
+                        device_id, src, key_val, ar_secret, ar_security["fingerprint"], dev_opts, unified_cfg)
+                    fname, dev_opts = result["filename"], result["options"]
+                else:
+                    out_bytes, _, norm_opts = _apply_patch(mod, src, key_val, dev_opts, ar_secret)
+                    fname, _ = common.format_output_names(info, key_val, norm_opts, ar_security["fingerprint"])
                 key_meta = _key_obj(key_val)
 
             fw = inspect_firmware(out_bytes, filename=fname)
@@ -1981,6 +2042,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({
                 "ok": True,
                 "device_id": device_id,
+                "edition": "stock" if mode == "stock" else ("luma" if use_luma else "openflash"),
                 "usb_hardware_key": live_hw_key,
                 "hardware_verified": hw_exact_ok,
                 "applied_options": dev_opts or {},
@@ -2055,17 +2117,26 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/health":
             self._send_json(api_health())
             return
+        if path == "/api/access":
+            self._send_json(api_runtime_access())
+            return
         if path == "/api/update/check":
             self._send_json(api_update_check((query.get("force") or ["0"])[0] in ("1", "true", "True")))
+            return
+        if path == "/api/access/verify":
+            body = self._read_json()
+            self._send_json(api_runtime_authorize(str(body.get("code") or "")))
             return
         if path == "/api/app/ping":
             self.server.touch_client_ping()  # type: ignore[attr-defined]
             self._send_json({"ok": True})
             return
         if path == "/api/devices":
+            edition = _edition((query.get("edition") or ["openflash"])[0])
             self._send_json({
                 "ok": True,
-                "devices": _device_rows(),
+                "edition": edition,
+                "devices": _parallel_rows() if edition == "luma" else _device_rows(),
                 "key_rules": _key_rules(),
             })
             return
@@ -2226,6 +2297,10 @@ class Handler(BaseHTTPRequestHandler):
             self._read_body()
             self._send_json(api_update_restart())
             return
+        if path == "/api/access/verify":
+            body = self._read_json()
+            self._send_json(api_runtime_authorize(str(body.get("code") or "")))
+            return
         if path == "/api/app/bye":
             self._read_body()
             self.server.mark_client_bye()  # type: ignore[attr-defined]
@@ -2300,6 +2375,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(res)
             return
         if path == "/api/generate":
+            _require_runtime_access()
             body = self._read_json()
             build = api_generate(body, builds_dir)
             fetched = build.get("fetched") or []
@@ -2532,6 +2608,31 @@ def main(argv=None) -> int:
     finally:
         httpd.server_close()
     return 0
+
+
+def api_runtime_access() -> dict:
+    if ofs_updater is None:
+        return {"ok": False, "authorized": False, "message": "授权模块不可用"}
+    return {"ok": True, "authorized": bool(ofs_updater.access_allowed(REPO)), "qq_group": "546820728", "update_base": ofs_updater.UPDATE_BASE}
+
+def api_runtime_authorize(code: str) -> dict:
+    if ofs_updater is None:
+        raise ApiError("授权模块不可用", status=503)
+    try:
+        result = ofs_updater.authorize_access(code, "windows", REPO, os.environ.get("OPENFLASH_CLIENT_ID", "desktop"))
+    except Exception as exc:
+        raise ApiError(str(exc), status=403) from exc
+    return {"ok": True, "authorized": True, "valid_until": result.get("valid_until", 0)}
+
+
+def _require_runtime_access() -> None:
+    """Protect firmware generation and flashing at the local API boundary.
+
+    The browser guard is only a convenience. This server-side check keeps a
+    direct HTTP caller from bypassing the QQ-group authorization requirement.
+    """
+    if ofs_updater is None or not ofs_updater.access_allowed(REPO):
+        raise ApiError("软件尚未授权，请加入 QQ 群 546820728 获取本轮授权码", status=403)
 
 
 if __name__ == "__main__":

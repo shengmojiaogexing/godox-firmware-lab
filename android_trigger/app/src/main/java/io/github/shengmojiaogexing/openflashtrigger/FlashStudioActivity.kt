@@ -192,6 +192,11 @@ class FlashStudioActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!UpdateManager.localAuthorized(this)) {
+            UpdateManager.requireAuthorized(this) { }
+            finish()
+            return
+        }
         window.statusBarColor = Color.parseColor(CyberUi.BG)
         window.navigationBarColor = Color.parseColor(CyberUi.BG)
         usbManager = getSystemService(Context.USB_SERVICE) as UsbManager

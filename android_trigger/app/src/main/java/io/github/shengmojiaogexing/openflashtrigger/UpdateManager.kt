@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
+import android.widget.EditText
 import androidx.core.content.FileProvider
 import com.chaquo.python.Python
 import org.json.JSONArray
@@ -23,6 +24,32 @@ import java.util.concurrent.atomic.AtomicBoolean
 object UpdateManager {
     private val started = AtomicBoolean(false)
 
+    fun localAuthorized(activity: Activity): Boolean {
+        return try {
+            val py = Python.getInstance().getModule("mobile_studio_api")
+            JSONObject(py.callAttr("access_status_json", activity.filesDir.absolutePath).toString())
+                .optBoolean("authorized", false)
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun requireAuthorized(activity: Activity, onAuthorized: () -> Unit) {
+        if (activity.isFinishing) return
+        Thread {
+            try {
+                val py = Python.getInstance().getModule("mobile_studio_api")
+                val access = JSONObject(py.callAttr("access_status_json", activity.filesDir.absolutePath).toString())
+                activity.runOnUiThread {
+                    if (access.optBoolean("authorized", false)) onAuthorized()
+                    else showAccess(activity, access.optString("qq_group", "546820728"), onAuthorized)
+                }
+            } catch (e: Throwable) {
+                activity.runOnUiThread { Toast.makeText(activity, "授权状态检查失败：${e.message}", Toast.LENGTH_LONG).show() }
+            }
+        }.start()
+    }
+
     fun ensureChecked(activity: Activity) {
         if (!started.compareAndSet(false, true)) return
         Thread {
@@ -33,6 +60,8 @@ object UpdateManager {
                     "4.4.0"
                 }
                 val py = Python.getInstance().getModule("mobile_studio_api")
+                val access = JSONObject(py.callAttr("access_status_json", activity.filesDir.absolutePath).toString())
+                activity.runOnUiThread { if (!access.optBoolean("authorized", false)) showAccess(activity, access.optString("qq_group", "546820728")) }
                 val json = py.callAttr("update_check_json", activity.filesDir.absolutePath, core).toString()
                 val data = JSONObject(json)
                 activity.runOnUiThread { handleResult(activity, data) }
@@ -40,6 +69,33 @@ object UpdateManager {
                 // 网络/更新中心异常时静默跳过，不阻塞主流程
             }
         }.start()
+    }
+
+    private fun showAccess(activity: Activity, group: String, onAuthorized: (() -> Unit)? = null) {
+        if (activity.isFinishing) return
+        val input = EditText(activity).apply { hint = "授权码"; inputType = android.text.InputType.TYPE_CLASS_TEXT }
+        AlertDialog.Builder(activity)
+            .setTitle("需要 QQ 群授权")
+            .setMessage("请加入 QQ 群 $group 获取本轮授权码。软件下载保持公开。")
+            .setView(input)
+            .setPositiveButton("验证") { _, _ ->
+                Thread {
+                    try {
+                        val py = Python.getInstance().getModule("mobile_studio_api")
+                        val out = JSONObject(py.callAttr("access_verify_json", activity.filesDir.absolutePath, input.text.toString()).toString())
+                        activity.runOnUiThread {
+                            val ok = out.optBoolean("authorized")
+                            Toast.makeText(activity, if (ok) "授权成功" else out.optString("error", "授权失败"), Toast.LENGTH_LONG).show()
+                            if (ok) onAuthorized?.invoke()
+                        }
+                    } catch (e: Throwable) {
+                        activity.runOnUiThread { Toast.makeText(activity, "授权失败：${e.message}", Toast.LENGTH_LONG).show() }
+                    }
+                }.start()
+            }
+            .setNegativeButton("稍后", null)
+            .setCancelable(true)
+            .show()
     }
 
     private fun handleResult(activity: Activity, d: JSONObject) {

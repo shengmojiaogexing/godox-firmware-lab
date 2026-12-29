@@ -240,6 +240,7 @@ def admin_overview(user: dict[str, Any] = Depends(require_user)) -> JSONResponse
         "core": core,
         "announcements": store.announcement_rows(limit=50, include_all=True),
         "sync": store.github_state(),
+        "access": store.access_snapshot(),
         "audit": store.audit_rows(60),
         "users": users,
         "limits": {"min_core": store.MIN_CORE, "repo": store.REPO, "branch": store.BRANCH},
@@ -493,3 +494,34 @@ def admin_page() -> FileResponse:
     if not p.is_file():
         raise HTTPException(status_code=404, detail="admin page missing")
     return FileResponse(p, media_type="text/html; charset=utf-8", headers={"Cache-Control": "no-store"})
+
+@app.get("/openflash/api/v1/access/status")
+def access_status() -> JSONResponse:
+    return JSONResponse({"ok": True, **store.access_snapshot()}, headers={"Cache-Control": "no-store"})
+
+@app.post("/openflash/api/v1/access/verify")
+async def access_verify(request: Request) -> JSONResponse:
+    try:
+        body = await request.json()
+        result = store.access_verify_code(str(body.get("code") or ""), str(body.get("platform") or "unknown"), str(body.get("client_id") or ""))
+    except ValueError as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+@app.get("/openflash/api/admin/access")
+def admin_access(user: dict[str, Any] = Depends(require_admin)) -> JSONResponse:
+    return JSONResponse({"ok": True, **store.access_snapshot()})
+
+@app.post("/openflash/api/admin/access/rotate")
+async def admin_access_rotate(request: Request, user: dict[str, Any] = Depends(require_admin)) -> JSONResponse:
+    body = await request.json()
+    return JSONResponse({"ok": True, **store.access_rotate(bool(body.get("open", True)), user["username"], user["role"], str(body.get("qq_group") or "546820728"))})
+
+@app.post("/openflash/api/admin/access/open")
+def admin_access_open(user: dict[str, Any] = Depends(require_admin)) -> JSONResponse:
+    # 每次重新开放都必须轮换授权码，避免旧码跨开放周期继续使用。
+    return JSONResponse({"ok": True, **store.access_rotate(True, user["username"], user["role"])})
+
+@app.post("/openflash/api/admin/access/close")
+def admin_access_close(user: dict[str, Any] = Depends(require_admin)) -> JSONResponse:
+    return JSONResponse({"ok": True, **store.access_set_open(False, user["username"], user["role"])})

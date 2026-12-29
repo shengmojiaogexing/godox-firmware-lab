@@ -553,61 +553,6 @@ class StudioSimManager:
             "rf_stats": self.bus.stats(),
         }
 
-    def rehearsal(self, spec: dict) -> dict:
-        """Run one isolated, public-mode RF exercise, independent of all live nodes."""
-        lamps = spec.get("lamps")
-        if not isinstance(lamps, list) or not 1 <= len(lamps) <= 6:
-            raise SimError("请选择 1 至 6 组灯")
-        nodes = []
-        try:
-            for index, config in enumerate([spec.get("trigger"), *lamps]):
-                if not isinstance(config, dict):
-                    raise SimError("无效的练习参数")
-                channel, rf_id = config.get("channel"), config.get("rf_id")
-                if type(channel) is not int or not 1 <= channel <= 32 or type(rf_id) is not int or not 0 <= rf_id <= 99:
-                    raise SimError("频道范围为 1–32，ID 范围为 0–99")
-                did = config.get("device_id")
-                if not isinstance(did, str) or did not in self.store.device_ids():
-                    raise SimError("请从设备清单中选择机型")
-                level = config.get("power", "1/16")
-                if level not in ("OFF", "1/1", "1/2", "1/4", "1/8", "1/16", "1/32", "1/64", "1/128"):
-                    raise SimError("不支持此练习功率")
-                node = ProtocolModelNode(
-                    "practice-%d" % index, did, self.store, firmware_mode="original",
-                    key_enabled=False, channel=channel, rf_id=rf_id,
-                    group="A" if not index else "ABCDEF"[index-1],
-                    mode="OFF" if level == "OFF" else "M",
-                    power="1/16" if level == "OFF" else level,
-                    fallback_reason="独立离线练习",
-                )
-                nodes.append(node)
-                if node.kind != ("trigger" if not index else "flash"):
-                    raise SimError("请分别选择引闪器与闪光灯")
-            tx = nodes[0]
-            burst = tx.perform_action("test_fire")["tx_burst"][0]
-            frame = VirtualRFBus(maxlen=1).broadcast(
-                tx, channel=tx.channel, sync=burst["sync"], payload=burst["payload"],
-                nodes=nodes, uc_source="protocol_model",
-            )
-            results = []
-            for rx, event in zip(nodes[1:], frame["deliveries"], strict=True):
-                fired = event["effect"] == "flash"
-                if fired:
-                    message = "响应 · " + protocol.format_power(rx.power_tenths)
-                elif rx.mode == "OFF":
-                    message = "组已关闭"
-                elif event["status"] == "blocked_channel":
-                    message = "频道不一致"
-                elif event["status"] == "blocked_sync":
-                    message = "无线 ID 不一致"
-                else:
-                    message = "未响应"
-                results.append({"group": rx.group, "fired": fired, "message": message})
-            return {"ok": True, "simulation": True, "results": results}
-        finally:
-            for node in nodes:
-                node.close()
-
     def node_screen(self, node_id: str, fmt: str = "json", **kwargs) -> tuple[Any, str]:
         node = self._get_node(node_id)
         return node.get_screen(fmt=fmt, **kwargs)

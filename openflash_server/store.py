@@ -246,6 +246,42 @@ def audit(actor: str, role: str, action: str, detail: str = "") -> None:
     except Exception:
         pass
 
+def access_hash(code: str) -> str:
+    return hashlib.sha256(("openflash-access-v1:" + session_secret().decode() + ":" + str(code).strip()).encode()).hexdigest()
+
+def access_snapshot() -> dict[str, Any]:
+    with db() as con:
+        values = {r["key"]: r["value"] for r in con.execute("SELECT key,value FROM state WHERE key LIKE 'access_%'")}
+    return {"open": values.get("access_open", "0") == "1", "epoch": int(values.get("access_epoch", "1") or 1),
+            "qq_group": values.get("access_qq_group", "546820728"), "has_code": bool(values.get("access_code_hash")),
+            "rotated_at": values.get("access_rotated_at", "")}
+
+def access_rotate(open_download: bool, actor: str, role: str, qq_group: str = "546820728") -> dict[str, Any]:
+    current = access_snapshot()
+    epoch = current["epoch"] + 1
+    code = "OF-%s-%s" % (time.strftime("%Y%m%d"), secrets.token_hex(3).upper())
+    state_set("access_open", "1" if open_download else "0")
+    state_set("access_epoch", str(epoch))
+    state_set("access_code_hash", access_hash(code))
+    state_set("access_qq_group", str(qq_group or current["qq_group"]))
+    state_set("access_rotated_at", now_iso())
+    audit(actor, role, "access.rotate", "open=%s epoch=%d" % (open_download, epoch))
+    return {**access_snapshot(), "code": code}
+
+def access_set_open(open_download: bool, actor: str, role: str) -> dict[str, Any]:
+    state_set("access_open", "1" if open_download else "0")
+    audit(actor, role, "access.open" if open_download else "access.close", "")
+    return access_snapshot()
+
+def access_verify_code(code: str, platform: str, client_id: str) -> dict[str, Any]:
+    snap = access_snapshot()
+    if not snap["open"]:
+        raise ValueError("当前软件功能未开放，请进 QQ 群获取下一轮授权码")
+    if not code or not secrets.compare_digest(access_hash(code), state_get("access_code_hash")):
+        raise ValueError("授权码不正确或已过期")
+    return {"ok": True, "token": secrets.token_urlsafe(32), "epoch": snap["epoch"], "platform": platform,
+            "client_id": client_id, "valid_until": int(time.time()) + 30 * 86400}
+
 
 # --------------------------------------------------------------------------- #
 # 密码 / 会话

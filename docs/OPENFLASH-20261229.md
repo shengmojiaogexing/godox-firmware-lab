@@ -6,7 +6,6 @@
 
 - **识别原厂固件** 支持同时选择 BIN、DFU 和 FRI。浏览器先在本地计算摘要，不发送文件。一个镜像对应多个适配版本时列出所有候选。点「导入并选中」才会交给本机服务再次校验，已有不同文件时保留原件。识别结果不代表已确认 USB 设备身份。
 - **常用组合** 先勾选机型再给组合命名。清单只存放在当前浏览器和站点的本地存储中，载入时替换选择，不保存或改动配对密钥。点「已选」检查组合。相同机型在清单中只出现一次。
-- **多灯练习** 默认使用选中的一个引闪器及最多六组闪光灯，允许重复添加同款灯。可以调整频道、无线 ID、各组手动功率或关闭某一组。点「模拟试闪」查看各组是否响应，点「对齐频道和 ID」可排除基础设置不一致。只使用独立的原厂模式协议模拟，不连接 USB、蓝牙或真实灯具。功率是设置值，结果不代表实测亮度、TTL、HSS 或硬件兼容性。
 
 ## 机型和版本
 
@@ -27,4 +26,4 @@
 
 本次参考 [LumaFlash 的来源说明](https://github.com/VailElla/LumaFlash/blob/ad254319/NOTICE)。V1mid S/F 的机型定义、校验参数、配套机型表和测试数据改编自 [c93710f9](https://github.com/VailElla/LumaFlash/commit/c93710f9277d983c53ba5a87833bd6f807de7c82) 与 [7e6b64be](https://github.com/VailElla/LumaFlash/commit/7e6b64be551d020ec2495ae58d8bf332f1a93758)，对照 ad254319 的代码，按 OpenFlash 现有引擎调整。Copyright (C) 2026 VailElla, The LumaFlash Contributors, and upstream GPL-3.0-or-later contributors. GPL-3.0-or-later. 修改日期 2026-12-29。许可全文见 [LICENSE](../LICENSE)。保留原作者与上游贡献者署名。
 
-参考 LumaFlash 的 G3 反馈、原厂文件识别和模拟操作思路，在 OpenFlash 原有工坊和模拟器中实现。未引入其整套发布渠道、默认配对变更、外部基线、安装包或固件库。未将 LumaFlash 独有的新热靴程序、整套灯光联动或自动发布功能纳入此版本。
+参考 LumaFlash 的 G3 反馈、原厂文件识别思路，在 OpenFlash 原有工坊和模拟器中实现。未引入其整套发布渠道、默认配对变更、外部基线、安装包或固件库。未将 LumaFlash 独有的新热靴程序、整套灯光联动或自动发布功能纳入此版本。

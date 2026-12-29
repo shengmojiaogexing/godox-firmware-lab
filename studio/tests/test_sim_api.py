@@ -17,6 +17,7 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
+from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STUDIO = os.path.dirname(HERE)
@@ -125,6 +126,9 @@ class SimLazyInitTest(unittest.TestCase):
 class SimApiFullTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        # 这组模拟器测试覆盖已授权后的工作流，授权闸门单独在 test_access 中验证。
+        cls._access_patch = patch.object(studio_server, "_require_runtime_access", lambda: None)
+        cls._access_patch.start()
         cls.builds_dir = tempfile.mkdtemp(prefix="studio-sim-test-")
         cls.httpd = studio_server.make_server("127.0.0.1", 0, cls.builds_dir)
         cls.port = cls.httpd.server_address[1]
@@ -136,27 +140,9 @@ class SimApiFullTest(unittest.TestCase):
         cls.httpd.shutdown()
         cls.httpd.server_close()
         shutil.rmtree(cls.builds_dir, ignore_errors=True)
+        cls._access_patch.stop()
 
     # ------------------------------------------------------------ 1. catalog
-    def test_isolated_multi_light_rehearsal(self):
-        def node(model, ch=1, ident=5, power="1/16"):
-            return dict(device_id=model, channel=ch, rf_id=ident, power=power)
-        before = http_req(self.port, "/api/sim/studio")[1]
-        spec = {"trigger": node("x3pros"), "lamps": [
-            node("v1mids"), node("v1midf", ch=2), node("ad100proii", ident=6),
-            node("v1midn", power="OFF"), node("ad100proii", power="1/8")]}
-        status, result, _, _ = http_req(self.port, "/api/sim/rehearsal", "POST", spec)
-        self.assertEqual(status, 200, result)
-        self.assertEqual([r["fired"] for r in result["results"]], [True, False, False, False, True])
-        self.assertEqual([r["message"] for r in result["results"][1:4]],
-                         ["频道不一致", "无线 ID 不一致", "组已关闭"])
-        after = http_req(self.port, "/api/sim/studio")[1]
-        self.assertEqual(before["nodes"], after["nodes"])
-        self.assertEqual(before["rf_recent"], after["rf_recent"])
-        for bad in ([], [node("x3c")], [node("v1mids", ch=0)], [node("ad100")] * 7):
-            spec["lamps"] = bad
-            self.assertEqual(http_req(self.port, "/api/sim/rehearsal", "POST", spec)[0], 400)
-
     def test_01_catalog_14_devices_and_channels(self):
         st, data, _, _ = http_req(self.port, "/api/sim/catalog")
         self.assertEqual(st, 200)

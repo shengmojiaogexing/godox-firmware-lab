@@ -59,6 +59,10 @@ from flasher.usb_transport import (  # noqa: E402
     TransportError,
 )
 
+import studio.server as _studio_server  # noqa: E402
+_TEST_ACCESS_PATCH = patch.object(_studio_server, "_require_runtime_access", lambda: None)
+_TEST_ACCESS_PATCH.start()
+
 
 # =========================================================================== #
 # 1. 硬件级 Mock Bootloader 仿真器（逐字节验证协议帧）

@@ -5317,23 +5317,12 @@ select,
 .device-cap-tags { display:flex; flex-wrap:wrap; gap:5px; }
 .device-cap-tag { color:#b2c5cf; font-size:11px; padding:3px 6px; border:1px solid var(--line); border-radius:5px; }
 .device-ver-patched { color:var(--ink-3); font-size:11px; }
-.practice-dialog { width:min(570px, 100%); max-height:90vh; overflow-y:auto; }
-#rehearsal { font-size:12px; }
-.practice-row { display:grid; align-items:center; grid-template-columns:24px minmax(0,1fr) 72px 72px 78px 22px; gap:6px; margin:6px 0; padding:10px; border:1px solid var(--line); border-radius:10px; background:var(--bg-2); }
-.practice-row b { display:grid; place-items:center; border-radius:6px; color:var(--ink-2); background:var(--surface-2); height:25px; }
-.practice-row.lit { border-color:#497e72; }
-.practice-row.lit b { background:#96deb9; color:#0c2722; }
-.practice-row select,.practice-row input { background:#101116; border:1px solid var(--line-2); border-radius:6px; padding:6px 3px; color:var(--ink); width:100%; font-size:12px; min-width:0; }
-.practice-row label { display:flex; align-items:center; gap:4px; color:var(--ink-3); }
-.practice-row button { background:transparent; border:0; font-size:18px; color:var(--ink-3); cursor:pointer; }
-.practice-row output { grid-column:2/-1; color:#ffc681; }
-.practice-row output:empty { display:none; }
-.practice-row.lit output { color:#96deb9; }
-#practice-summary { color:var(--ink-2); }
-@media(max-width:560px) {
-  .practice-row { grid-template-columns:24px 1fr 1fr 1fr; }
-  .practice-row .p-model { grid-column:2/4; }
-  .practice-row button { grid-column:4; grid-row:1; justify-self:end; }
-  .practice-row label:first-of-type { grid-column:2; }
-  .practice-row span { grid-column:4; grid-row:1; text-align:right; }
-}
+
+.engine-strip { display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin:2px 0 14px; }
+.engine-pick { display:inline-flex; gap:3px; padding:3px; border:1px solid var(--line-2); border-radius:10px; background:#0d1015; }
+.engine-pick button { cursor:pointer; border:0; background:none; color:var(--ink-3); border-radius:7px; padding:7px 12px; font:600 12px var(--sans); }
+.engine-pick [aria-pressed="true"] { background:#253d3f; color:#b4eee3; }
+.engine-pick [data-engine="luma"][aria-pressed="true"] { background:#3d324f; color:#e4cef9; }
+.engine-note { flex:1 1 240px; font-size:12px; color:var(--ink-3); line-height:1.6; }
+.engine-tag { padding:3px 6px; border-radius:5px; background:#263b3b; color:#b4eee3; font-size:11px; }
+.engine-tag.luma { background:#3d324f; color:#e4cef9; }
