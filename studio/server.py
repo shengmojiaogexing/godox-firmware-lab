@@ -269,7 +269,12 @@ def _build_feature_summary(device_id: str, kind: str, info: dict) -> dict:
         }
     ]
 
-    if "anti_replay" in opt_ids or "抗重放" in text or "speck" in low:
+    # AD100 Pro II 的 AR 是预留标签。直接列出机型选项，避免从说明中误推抗重放和功率范围。
+    menu14 = device_id == "ad100proii" and "key_menu14" in opt_ids
+    if menu14:
+        features.extend({"name": opt["label"], "effect": opt.get("desc") or opt.get("description", "")}
+                        for opt in opts if isinstance(opt, dict) and opt.get("label"))
+    elif "anti_replay" in opt_ids or "抗重放" in text or "speck" in low:
         if "物理层" in text and "speck" not in low:
             features.append({
                 "name": "物理层抗重放 (白化+8B前导+频偏)",
@@ -281,7 +286,8 @@ def _build_feature_summary(device_id: str, kind: str, info: dict) -> dict:
                 "effect": "12B SPECK-64/128 滚动码 + 32-bit MAC + CC2500 硬件白化 + 密钥频偏(>403.2us 物理阻断 ESP32-S3 重放)，支持 W=4096 滑动窗与 KeeLoq 重同步。",
             })
 
-    if "unlock_1024" in opt_ids or "min_power_level" in opt_ids or "1/8192" in text or "1/1024" in text or "1/512" in text:
+    if not menu14 and ("unlock_1024" in opt_ids or "min_power_level" in opt_ids or
+                       "1/8192" in text or "1/1024" in text or "1/512" in text):
         features.append({
             "name": "超低功率解锁 (至 1/8192)",
             "effect": (
@@ -291,7 +297,8 @@ def _build_feature_summary(device_id: str, kind: str, info: dict) -> dict:
             ),
         })
 
-    if "overdrive_11" in opt_ids or "overdrive_level" in opt_ids or "1.3/1" in text or "1.1/1" in text:
+    if not menu14 and ("overdrive_11" in opt_ids or "overdrive_level" in opt_ids or
+                       "1.3/1" in text or "1.1/1" in text):
         features.append({
             "name": "1.1/1..1.3/1 安全超频满放 (途径 A)",
             "effect": "不改动高压电容目标电压（零过压风险），仅安全延长 IGBT 放动脉宽，在 1/1 之上多出 1.1/1..1.3/1 强力输出且绝不跳过 1/1。",

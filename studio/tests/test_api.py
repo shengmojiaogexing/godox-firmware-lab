@@ -538,6 +538,19 @@ class StudioApiTest(unittest.TestCase):
                 text = json.dumps(row, ensure_ascii=False)
                 self.assertNotRegex(text, r"TTL协议|TTL Proto|仅 X3 / X3 Pro|独立 TTL 收发选择|Godox原版协议")
 
+    def test_ad100proii_card_describes_the_menu_not_full_ar(self):
+        row = self.devices["ad100proii"]
+        features = row["feature_summary"]["added_features"]
+        names = [feature["name"] for feature in features]
+        text = json.dumps(features, ensure_ascii=False)
+        self.assertEqual(row["contributor"], "Eiranya")
+        self.assertIn("第 14 项 KEY 三态菜单", names)
+        self.assertIn("抗重放尚未启用", text)
+        self.assertIn("1/1024", text)
+        self.assertIn("1.1/1", text)
+        self.assertNotRegex(text, r"三层纵深抗重放|1/8192|1\.3/1")
+        self.assertNotIn("AR（抗重放）", row["usage"]["on"])
+
     def test_x3pron_card_selects_stock_revision(self):
         device = studio_server._load_device("x3pron").DEVICE
         early, current = device["sha256"], device["alternate_sha256"]

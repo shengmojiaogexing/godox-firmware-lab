@@ -1,9 +1,10 @@
-# keypatch — 固件原位补丁与验证引擎（V9.1.2-r7）
+# keypatch — 固件原位补丁与验证引擎（V9.1.2-r8）
 
 > 本引擎为**非官方、非商业的个人开源互操作研究工具**，不收录、不分发任何原版固件。刷写第三方修改固件存在变砖、硬件损坏（尤其是高风险 `1.3/1` 娱乐超频档）及失去官方保修的风险，所有后果均由使用者自行承担。动手前请完整阅读 [`../DISCLAIMER.md`](../DISCLAIMER.md) 与 [`../LEGAL.md`](../LEGAL.md)。
 
-`keypatch` 为全系 **125 款** Godox 闪光灯与引闪器/接收器提供**等长原位字节补丁**与**离线机器码验证**：
-- **不改变原版固件长度**，自动处理裸 `.bin`、G3 V2.0 容器（MD5 重签）、ST DfuSe `.dfu`（CRC-32 重算）与 G1 `.fri`（Intel HEX/MD5 封装）；
+`keypatch` 为 Godox 闪光灯与引闪器/接收器提供**固件补丁**与**离线机器码验证**，具体能力以[设备清单](../docs/设备清单.md)为准：
+- **默认等长**，声明 `out_size` 的机型按指定长度校验。AD100 Pro II V1.07 的输出从 357,004 扩展至 368,640 字节，其第 14 项 KEY 菜单可以掉电保存，但 AR 与 ON 行为相同，尚未启用抗重放。
+- 支持裸 `.bin`、G3 V2.0 容器（MD5 重签）、ST DfuSe `.dfu`（CRC-32 重算）与 G1 `.fri`（Intel HEX/MD5 封装）；
 - **核心能力**：独立菜单 `KEY (OFF / ON / AR)`、三层纵深抗重放（`12B SPECK-64/128` + 硬件白化 + 密钥频偏）、全系 16 分组（`A–F / 0–9`）、`1/1024..1/1..1.1/1` 功率扩展（10 款主力可选实验 `1/8192`，11 款主力可选高风险 `1.3/1` 娱乐超频）、X3 Type-C 手机直连触发、X3 Pro 常亮灯编程等；
 - **原版固件只读不改**，妥善备份原版固件即可随时刷回。
 
@@ -14,7 +15,7 @@
 | 目录 / 文件 | 职责 |
 |---|---|
 | `keypatch.py` | 命令行入口：`list` / `info` / `keygen` / `patch` / `patch-all` / `verify` |
-| `devices/__init__.py` | 125 款设备注册表与统一元数据导出（CLI 与 Studio 共用） |
+| `devices/__init__.py` | 127 个设备条目的注册表与统一元数据导出（CLI 与 Studio 共用） |
 | `devices/<id>.py` | 各机型补丁规格与验证模块（接口规范见 [`INTERFACE.md`](INTERFACE.md)） |
 | `families/` | 9 大硬件家族共享引擎：`x3_family`、`x3pro_family`、`cm4_proii`、`cm4_v100`、`cm0_flash`、`cm0_speedlite`、`cm0_dfuse`、`trigger_cm0_m4`、`g1_fri` |
 | `antireplay.py` | 三层抗重放核心（NSA SPECK-64/128 + Thumb-1 88B 生成器 + 独立自检） |

@@ -2,6 +2,8 @@
 
 # Godox Firmware Lab · 神牛固件研究工坊（V9.1.2-r8 测试版）
 
+**⭐ 请给主项目 [shengmojiaogexing/godox-firmware-lab](https://github.com/shengmojiaogexing/godox-firmware-lab) 点 Star。**
+
 **📸 神牛闪光灯 / 引闪器 / 接收器 · 开源固件研究、功能增强与 G1–G3 统一刷机工坊**
 
 **📱 X3 / X2T / XPro II 共 22 款引闪器 Type-C OTG 手机引闪 · `A–F & 0–9` 16 分组 · 多槽位预设 · Direct EV TTL 精准线性测光 · HSS 高速同步 · All-Shoot 群拍与单组调光**
@@ -294,7 +296,7 @@
 | **热靴机顶闪** | **TT685 系列** | `TT685C`、`TT685N`、`TT685S`、`TT685F`、`TT685O` | 5 | 一代 G1 `.fri` |
 | **热靴机顶闪** | **TT350 系列** | `TT350C`、`TT350N`、`TT350S`、`TT350F`、`TT350O`、`TT350P` | 6 | C/N/S/F/O 为 `.dfu`，P 为 `.bin` |
 | **热靴机顶闪** | **V350 系列** | `V350C`、`V350N`、`V350S`、`V350F`、`V350O` | 5 | `.dfu` |
-| **外拍 / 影室灯** | **AD100 系列** | `AD100 Pro`、`AD100Pro II` | 2 | AD100Pro II 由 **Eiranya** 贡献 |
+| **外拍 / 影室灯** | **AD100 系列** | `AD100 Pro`、`AD100Pro II` | 2 | AD100 Pro II 由 **Eiranya** 贡献。第 14 项 KEY 支持掉电保存；**AR 目前与 ON 相同，尚未启用抗重放**。 |
 | **外拍 / 影室灯** | **AD200 系列** | `AD200`（一代 `.dfu`）、`AD200 Pro`、`AD200 Pro (VerA)`、`AD200 Pro II` | 4 | AD200 Pro II 底层架构由 **Priestess** 逆向 |
 | **外拍 / 影室灯** | **AD300 / AD400 系列** | `AD300 Pro`、`AD300Pro II`、`AD400 Pro`、`AD400Pro II` | 4 | — |
 | **外拍 / 影室灯** | **AD600 系列** | `AD600/AD600B`（G1）、`AD600M/AD600BM`（G1）、`AD600BM (G3 新板)`、`AD600Pro`（`.dfu`）、`AD600Pro II`、`AD600BM II` | 6 | 注意区分 AD600BM G1（`.fri`）与 G3（`.bin`） 主板 |
@@ -324,7 +326,8 @@
 | **X3 / X3 Pro 系列** | 11 | X3-C/S/N/F/O/L、X3 Pro-C/S/N/F/O | Cortex-M4 (`.bin`) | 触屏独立「KEY模式」`OFF / ON / 抗重放`（掉电记忆） | Type-C / BLE 手机引闪 + 8 槽预设 + 精准线性 TTL + 三层 AR + 16 组 + `1/8192..1.3/1` + X3 Pro 五品牌常亮灯编程 + X3 顶栏重排/电量行 + All-Shoot + X3 Pro 全卡口单组调节 |
 | **XProII / X2T / XR 系列** | 18 | XProII 全系（6）、X2T 全系（10）、XR/XRS | Cortex-M0/M4 (`.bin` / G3) | C.Fn 末尾独立 `KEY` 项（原版 LIGHT/BEEP 保留） | **X2T×10 & XProII×6 全线支持 Type-C OTG 手机直连引闪（USB HID）** + 5 槽预设 + 精准线性 TTL + 三层 AR + 16 组 + `1/8192..1.3/1` + All-Shoot + V9.1.2 |
 | **AD100 / AD200 / AD300 Pro** | 3 | AD100 Pro、AD200 Pro、AD300 Pro | Cortex-M0 (`.bin`) | C.Fn 独立 `KEY` / `F9`（即时生效，掉电保存） | 三层 AR + 16 组 + 1/1024..1.1/1（AD100/200 可选 1/8192 & 1.3/1）+ TX/RX |
-| **AD100/200/300/400/600 ProII & iT 系列** | 15 | AD100ProII、AD200ProII³、AD300/400/600ProII、AD600BMII、iT30Pro 全系、iT32⁴、iT32R⁴ | Cortex-M4 (`.bin` / G3) | 主菜单末尾独立 `KEY` 项（AD100ProII 复用 Delay / iT32R 复用 Trigger Dist） | 三层 AR + 16 组 + 1/1024..1.1/1（AD200ProII 普通 M 与 M HSS 可选 1/8192 实验档，最高可选 1.3/1；iT30Pro 支持全卡口单组调节）+ All-Shoot + 造型灯闪光模式 + 动态缩字 |
+| **AD100 Pro II** | 1 | AD100ProII | Cortex-M4 (`.bin` / G3) | 独立新增第 14 项 `KEY`，保留 `Delay / 延时` | 三态掉电保存，主屏 KEY / AR 徽标；**AR 与 ON 的配对行为相同，尚未启用抗重放**。最低功率可选 1/256、1/512、1/1024，1.1/1 独立开关。 |
+| **AD200/300/400/600 ProII & iT 系列** | 14 | AD200ProII³、AD300/400/600ProII、AD600BMII、iT30Pro 全系、iT32⁴、iT32R⁴ | Cortex-M4 (`.bin` / G3) | 主菜单末尾独立 `KEY` 项（iT32R 复用 Trigger Dist） | 三层 AR + 16 组 + 1/1024..1.1/1（AD200ProII 普通 M 与 M HSS 可选 1/8192 实验档，最高可选 1.3/1；iT30Pro 支持全卡口单组调节）+ All-Shoot + 造型灯闪光模式 + 动态缩字 |
 | **V100 / V480 / LuxMaster / V1mid** | 14 | V100 全系、V480 全系、V1mid N/S/F、LuxMaster | Cortex-M4 (`.bin` / G3) | 独立菜单 `KEY` + 独立 `关闭光控` 开关 | 三层 AR + 16 组 + 1/1024..1.1/1 + NO-OPT + 造型灯闪光模式 |
 | **V1 / V1Pro / V860III 系列** | 16 | V1 全系、V1Pro 全系、V860III 全系 | Cortex-M0 (`.bin`) | C.Fn 末尾独立 `KEY` + 独立 `NO-OPT`（原版 LIGHT 保留） | 三层 AR + 16 组 + 1/1024..1.1/1 + NO-OPT + TX/RX |
 | **AD400/1200/P2400/AD200A/TT350P/G3 新板** | 7 | AD200 Pro VerA、AD400 Pro、AD1200 Pro、P2400、TT350P、**AD600BM (G3)**、**V860II-N (G3)** | Cortex-M0 (`.bin`) | C.Fn 末尾独立 `KEY`（原版 STBY/LIGHT 保留） | 三层 AR（V860II-N G3 支持 Master TX+Slave RX 双端）+ 16 组 + 1/1024..1.1/1（AD200A 可选 1/8192 & 1.3/1）+ TX/RX；**AD600BM (G3) / V860II-N (G3) 均未扩展 1.1/1。AD600BM G3 保持原版 M 档，V860II-N G3 在 main 可扩展至 1/1024（含 HSS）** |
@@ -1011,7 +1014,7 @@ AD600BM (G3) 保持原版 M 档功率序列。两款都没有 1.1/1 扩展档。
 - **社区贡献署名**：
   - **Godox AD200 Pro II（`ad200proii_mask`，V1.05 底层同步字代码洞架构）**：由 **Priestess（[@PriestessVFTS](https://github.com/PriestessVFTS)）** 独立逆向、编写补丁模块并完成实机验证（许可：GPL-3.0-or-later，详见 [`devices/ad200proii/README.md`](devices/ad200proii/README.md)）。
   - **Godox iT32 V1.18（`it32-v1.18-x5-gr-test3`）、圆头版 iT32R V1.02（`it32r-v1.02-test5`）& Godox V100 全五卡口 C/N/S/F/O（`v100-rc9-rtc-standby-test1`）**：由 **T.hiery（[@ggssghatsys-beep](https://github.com/ggssghatsys-beep)）**（[`godox-low-power-firmware`](https://github.com/ggssghatsys-beep/godox-low-power-firmware)）开发并融合进 Studio，工坊界面已为 `iT32`、`iT32R` 与 `V100 C/N/S/F/O` 全 7 款机型特化标注 **`T.hiery 开发`** 专属徽章。
-  - **Godox AD100 Pro II 完整支持（V1.07 独立 KEY 菜单项 #14、1/1024、1.1/1 满放与主屏徽章）& macOS 原生启动层 / HID 刷写器（根目录的 `.command` 启动器 / `scripts/*.sh` / `tools/macflash` / `docs/MACOS.md`）**：由 **[@Eiranya](https://github.com/Eiranya)**（PR #5 / PR #6）开发并合并进主线。
+  - **Godox AD100 Pro II V1.07**：感谢 **[@Eiranya](https://github.com/Eiranya)** 贡献第 14 项 KEY 三态菜单、掉电保存和主屏徽标（[PR #5](https://github.com/shengmojiaogexing/godox-firmware-lab/pull/5)），以及最低功率选择和独立的 `1.1/1` 开关（[PR #11](https://github.com/shengmojiaogexing/godox-firmware-lab/pull/11)）。另感谢其贡献 macOS 原生启动层与 HID 刷写器（[PR #6](https://github.com/shengmojiaogexing/godox-firmware-lab/pull/6)）。
   - **Godox AD100 Pro II 样本与实机二分反馈**：感谢 Issue #2 社区贡献者提供的原版固件样本与真机排查报告。
   - **LumaFlash 并行版、V1mid S / F 适配参考**：感谢 [VailElla 与 LumaFlash 贡献者](https://github.com/VailElla/LumaFlash)。保留 [上游 NOTICE](parallel/lumaflash/NOTICE) 与 [本轮来源和范围说明](docs/OPENFLASH-20261229.md)。
   - **全卡口主控单组调节、All-Shoot 群拍、HSS / 低功率与 Direct EV 扩展、X3 Pro 显示及 iT32 设置页修复（PR #47 / #52 / #56）**：由 **[@VailElla](https://github.com/VailElla)** 开发并合并进主线；新增 `docs/SHOOT.md` 与 `verify_hss.py` / `verify_direct_ev.py` / `verify_shoot*.py` / `verify_x3pro_display.py` 等离线回放。
