@@ -103,6 +103,7 @@ jobs:
           node studio/tests/probe_min_power_ui.mjs
           node studio/tests/probe_ar_file.mjs
           node studio/tests/probe_usb_reliability.mjs
+          node studio/tests/probe_runtime_access.mjs
 
       - name: Studio front-end smoke (server + static)
         run: |

@@ -193,6 +193,7 @@
     if (state.mock) return mockFetch(path, init);
     var method = (init && init.method ? String(init.method) : 'GET').toUpperCase();
     var canRetry = method === 'GET' || path === '/api/key/validate';
+    var revision = accessRevision;
 
     function runOnce(attempt) {
       return fetch(path, init).then(function (res) {
@@ -201,10 +202,10 @@
           try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
           if (!res.ok || (data && data.ok === false)) {
             var err = new Error((data && data.error) || ('请求失败（HTTP ' + res.status + '）'));
-            if (data && data.access_required && state.access.allowed) {
-              ++accessSequence;
-              applyAccess({authorized:false});
-              if (!flasherIsJobActive()) openRuntimeAccess();
+            // 后台请求只能撤销当前授权，不能抢占弹窗或中断新的验证。
+            if (data && data.access_required && state.access.allowed && revision === accessRevision) {
+              applyAccess({authorized:false, message:err.message});
+              if (!flasherIsJobActive()) toast('info', '请重新检查授权', err.message);
             }
             err.status = res.status;
             err.data = data;
@@ -283,6 +284,7 @@
 
   /* ------------------------------------------------------------ Modal */
   function openModal(html) {
+    ++accessIntent;
     var root = els.modalRoot;
     root.innerHTML = '<div class="modal-backdrop" data-close="1"></div>' +
       '<div class="modal-card" role="dialog" aria-modal="true"><button type="button" class="modal-close" aria-label="关闭">' + ico('close', 14) + '</button>' +
@@ -296,6 +298,7 @@
   }
 
   function closeModal() {
+    ++accessIntent;
     var root = els.modalRoot;
     root.classList.remove('open');
     root.classList.remove('show');
@@ -442,11 +445,15 @@
     return groupKey === 'trigger' ? dev.kind === 'trigger' : dev.kind !== 'trigger';
   }
 
-  var accessSequence = 0;
+  var accessSequence = 0; // 只有最后发起的检查或验证可以更新授权状态。
+  var accessIntent = 0;   // 切换页面或开关弹窗后，取消之前等待中的跳转。
+  var accessRevision = 0; // 重新确认授权后，忽略更早请求返回的授权错误。
   function applyAccess(data) {
     var allowed = data.authorized === true;
-    state.access = Object.assign(state.access, data, {allowed: allowed});
-    $('runtime-access-btn').textContent = allowed ? '已授权' : '输入授权码';
+    if (allowed) ++accessRevision;
+    state.access = Object.assign(state.access, {message:''}, data, {allowed: allowed});
+    $('runtime-access-btn').textContent = allowed ? '已授权' : (data.message ? '重新检查授权' : '输入授权码');
+    $('prompt-access').textContent = data.message ? '重新检查授权' : '输入 QQ 群授权码';
     if (!allowed) {
       stopFlasherWatch();
       cancelFlasherCountdown();
@@ -457,6 +464,7 @@
   }
 
   function openRuntimeAccess(resume) {
+    if ($('access-form')) return;
     if (typeof resume !== 'function') resume = null;
     var group = esc(state.access.qq_group || '546820728');
     var info = state.access.message || (state.access.open === false ?
@@ -465,52 +473,83 @@
       '</b> 获取本轮授权码。</p></div><form class="modal-body" id="access-form"><input class="modal-input" id="runtime-access-code" maxlength="64" placeholder="输入授权码" aria-label="QQ 群授权码" autocomplete="off" required>' +
       '<p class="access-info">' + esc(info) + '</p><p role="alert" class="modal-error hidden" id="runtime-access-error"></p>' +
       '<div class="modal-actions"><button class="btn btn-soft" type="button" id="retry-access">重新检查</button><button class="btn btn-primary" type="submit" id="runtime-access-submit">验证并继续</button></div></form>');
-    var input = $('runtime-access-code'), error = $('runtime-access-error'), button = $('runtime-access-submit');
-    $('retry-access').onclick = async function () {
-      var ok = await checkRuntimeAccess();
-      if (!input.isConnected) return;
-      if (!ok) return openRuntimeAccess(resume);
-      closeModal();
-      if (resume) resume();
-    };
-    $('access-form').onsubmit = async function (ev) {
-      ev.preventDefault();
-      if (button.disabled || !input.value.trim()) return;
-      button.disabled = true;
+    var form = $('access-form'), input = $('runtime-access-code'), error = $('runtime-access-error');
+    var retry = $('retry-access'), button = $('runtime-access-submit');
+    var intent = accessIntent;
+    async function verify(code) {
+      if (button.disabled) return;
+      button.disabled = retry.disabled = true;
       error.classList.add('hidden');
+      var ok;
       try {
-        var data = await apiPost('/api/access/verify', {code:input.value.trim()});
-        if (!data.authorized) throw new Error('授权未通过');
-        ++accessSequence;
-        applyAccess(data);
-        syncKeyPresetsFromServer();
-        loadHistory();
-        if (!input.isConnected) return;
-        closeModal();
-        toast('success','授权成功','');
-        if (resume) resume();
+        ok = await checkRuntimeAccess(code);
       } catch (err) {
         error.textContent = err.message || '授权失败';
         error.classList.remove('hidden');
-        button.disabled = false;
+        return;
+      } finally {
+        button.disabled = retry.disabled = false;
       }
+      if (!form.isConnected || ok === null) return;
+      if (!ok) {
+        form.querySelector('.access-info').textContent = state.access.message || (state.access.open === false ?
+          '当前已关闭新授权。已授权用户可以继续使用。' : '尚未通过本轮授权，请输入授权码。');
+        return;
+      }
+      var shouldResume = intent === accessIntent;
+      closeModal();
+      toast('success','授权成功','');
+      if (shouldResume && resume) resume();
+    }
+    retry.onclick = function () { verify(); };
+    form.onsubmit = function (ev) {
+      ev.preventDefault();
+      var code = input.value.trim();
+      if (code) verify(code);
     };
   }
 
-  async function checkRuntimeAccess() {
+  async function checkRuntimeAccess(code) {
     if (state.mock) return false;
     var seq = ++accessSequence;
     var data;
-    try { data = await apiGet('/api/access'); }
-    catch (_) { data = {authorized:false, message:'无法连接本地授权服务'}; }
-    if (seq !== accessSequence) return state.access.allowed;
-    return applyAccess(data);
+    try {
+      data = code ? await apiPost('/api/access/verify', {code:code}) : await apiGet('/api/access');
+      if (code && (!data || data.authorized !== true)) throw new Error('授权未通过');
+    } catch (err) {
+      if (code) throw err;
+      data = {authorized:false, message:'无法连接本地授权服务，请稍后重新检查。'};
+    }
+    if (seq !== accessSequence) return null;
+    var wasAllowed = state.access.allowed;
+    var allowed = applyAccess(data || {authorized:false});
+    if (allowed && !wasAllowed) {
+      syncKeyPresetsFromServer();
+      loadHistory();
+    }
+    return allowed;
   }
 
-  function requireAccess(resume) {
+  async function initAccessView(view) {
+    var intent = accessIntent;
+    var allowed = await checkRuntimeAccess();
+    if (intent !== accessIntent || allowed === null) return;
+    if (view === 'catalog') setView(view);
+    if (view !== 'flasher' && view !== 'synergy') return;
+    if (allowed || state.mock) setView(view, allowed);
+    else openRuntimeAccess(function () { setView(view, true); });
+  }
+
+  async function requireAccess(resume) {
     if (state.mock) { toast('info','示例预览不连接设备','请从本机工坊进入刷机台。'); return; }
-    if (!state.access.allowed) { openRuntimeAccess(resume); return; }
-    checkRuntimeAccess().then(function (ok) { if (ok) resume(); else openRuntimeAccess(resume); });
+    if ($('access-form')) return;
+    if (!state.access.allowed && !state.access.message) { openRuntimeAccess(resume); return; }
+    var intent = ++accessIntent;
+    var ok = await checkRuntimeAccess();
+    if (intent !== accessIntent || ok === null) return;
+    if (!ok) openRuntimeAccess(resume);
+    else if (resume) resume();
+    else toast('success', '授权已恢复', '');
   }
 
   function deviceCaps(dev, opts) {
@@ -777,7 +816,7 @@
       else if (manualMissingCnt > 0) els.generateHint.textContent = n + ' 台（' + manualMissingCnt + ' 台需上传原厂固件）';
       else els.generateHint.textContent = n + ' 台就绪';
     }
-    if (!state.access.allowed && els.generateHint) els.generateHint.textContent = '请先输入 QQ 群授权码';
+    if (!state.access.allowed && els.generateHint) els.generateHint.textContent = state.access.message ? '请重新检查授权' : '请先输入 QQ 群授权码';
     if (els.keyTarget) {
       els.keyTarget.textContent = n ? (n + ' 台') : '0 台';
       els.keyTarget.classList.toggle('is-ready', n > 0);
@@ -2824,7 +2863,8 @@
   }
 
   function bootData() {
-    loadDevices().then(function () { if (state.access.allowed) loadHistory(); }).catch(function () { /* handled */ });
+    var refreshHistory = state.mock || state.access.allowed;
+    loadDevices().then(function () { if (refreshHistory && state.access.allowed) loadHistory(); }).catch(function () { /* handled */ });
   }
 
   /* ------------------------------------------------------------ 事件 */
@@ -2880,7 +2920,7 @@
     }
     var hint2 = $('wiz2-hint');
     if (hint2) {
-      if (!state.access.allowed) hint2.textContent = '请先输入 QQ 群授权码';
+      if (!state.access.allowed) hint2.textContent = state.access.message ? '请重新检查授权' : '请先输入 QQ 群授权码';
       else if (state.generating) hint2.textContent = '正在生成…';
       else if (!keyOk) hint2.textContent = '待输入合法 4 位十六进制密钥';
       else if (n === 0) hint2.textContent = '待勾选设备';
@@ -3234,6 +3274,7 @@
   }
 
   function setView(viewName, checked) {
+    ++accessIntent;
     if ((viewName === 'flasher' || viewName === 'synergy') && !checked &&
         !(viewName === 'flasher' && flasherIsJobActive())) {
       requireAccess(function () { setView(viewName, true); });
@@ -6284,8 +6325,10 @@
       setStatus('loading', '连接中');
     }
 
-    $('prompt-access').onclick = openRuntimeAccess;
-    $('runtime-access-btn').onclick = openRuntimeAccess;
+    $('prompt-access').onclick = $('runtime-access-btn').onclick = function () {
+      if (!state.access.message) return openRuntimeAccess();
+      requireAccess();
+    };
     $('runtime-access-btn').hidden = state.mock;
     bootData();
     if (state.mock) {
@@ -6297,12 +6340,7 @@
     var viewParam = '';
     try { viewParam = new URLSearchParams(window.location.search).get('view') || ''; } catch (e) {}
     if (!viewParam && window.location.hash) viewParam = window.location.hash.replace(/^#/, '');
-    function initialView(allowed) {
-      if (allowed) { syncKeyPresetsFromServer(); loadHistory(); }
-      if (viewParam === 'flasher' || viewParam === 'synergy' || viewParam === 'catalog') setView(viewParam, allowed && !state.mock);
-    }
-    if (state.mock) initialView(false);
-    else checkRuntimeAccess().then(initialView);
+    initAccessView(viewParam);
     if (/(?:^|[?&])desktop=1(?:&|$)/.test(window.location.search)) {
       var pingDesktop = function () { fetch('/api/app/ping', { cache: 'no-store' }).catch(function () {}); };
       pingDesktop();
