@@ -251,28 +251,42 @@ def _request_json(url: str, timeout: float = _SERVICE_TIMEOUT) -> dict[str, Any]
     return data
 
 
-def _download_to(url: str, dest: str, *, max_bytes: int = _MAX_PACK_BYTES, timeout: float = 30.0,
-                 progress: Any = None) -> str:
+def _download_to(url: str, dest: str, *, max_bytes: int = _MAX_PACK_BYTES, timeout: float = 120.0,
+                 progress: Any = None, retries: int = 2) -> str:
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     tmp = dest + ".part.%d" % os.getpid()
-    total = 0
     req = urllib.request.Request(url, headers={"User-Agent": _UA})
-    with urllib.request.urlopen(req, timeout=timeout) as resp, open(tmp, "wb") as out:
-        while True:
-            chunk = resp.read(1024 * 256)
-            if not chunk:
-                break
-            total += len(chunk)
-            if total > max_bytes:
-                raise ValueError("download too large: %d > %d" % (total, max_bytes))
-            out.write(chunk)
-            if callable(progress):
-                try:
-                    progress(total)
-                except Exception:
-                    pass
-    os.replace(tmp, dest)
-    return dest
+    attempts = max(0, int(retries)) + 1
+    for attempt in range(attempts):
+        total = 0
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp, open(tmp, "wb") as out:
+                while True:
+                    chunk = resp.read(1024 * 256)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > max_bytes:
+                        raise ValueError("download too large: %d > %d" % (total, max_bytes))
+                    out.write(chunk)
+                    if callable(progress):
+                        try:
+                            progress(total)
+                        except Exception:
+                            pass
+            os.replace(tmp, dest)
+            return dest
+        except Exception as exc:
+            retryable = isinstance(exc, (OSError, urllib.error.URLError))
+            if not retryable or attempt + 1 >= attempts:
+                raise
+            time.sleep(min(1.0 + attempt, 3.0))
+        finally:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+    raise RuntimeError("download retry loop exhausted")
 
 
 def manifest_url(platform: str, core_version: str, channel: str = CHANNEL) -> str:
