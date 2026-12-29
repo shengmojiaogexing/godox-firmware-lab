@@ -2,7 +2,7 @@
 
 # Godox Firmware Lab · 神牛固件研究工坊（V9.1.2-r8 测试版）
 
-**⭐ 请给主项目 [shengmojiaogexing/godox-firmware-lab](https://github.com/shengmojiaogexing/godox-firmware-lab) 点 Star。**
+### ⭐ 请给主项目 [shengmojiaogexing/godox-firmware-lab](https://github.com/shengmojiaogexing/godox-firmware-lab) 点 Star。
 
 **📸 神牛闪光灯 / 引闪器 / 接收器 · 开源固件研究、功能增强与 G1–G3 统一刷机工坊**
 
