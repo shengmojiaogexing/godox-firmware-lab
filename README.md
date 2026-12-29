@@ -20,7 +20,9 @@
 >
 > 🧪 **[主项目 · godox-firmware-lab](https://github.com/shengmojiaogexing/godox-firmware-lab)**：这里长期维护研究资料、源码、测试与构建脚本。不提供预编译程序、驱动安装包或开箱即用的运行环境。下载源码后请自行准备开发环境并构建。
 >
-> 📥 **[安装包 · OpenFlash-Releases](https://github.com/shengmojiaogexing/OpenFlash-Releases)**：Windows 安装版 / 便携版 EXE、Android APK、版本说明和 SHA-256 只在子仓发布。**非开放期可能看到 404**，请以 [QQ 群公告](#group) 为准。源码仓不随安装包开关调整可见性。
+> 📥 **[本轮安装包下载 · OpenFlash-Releases](https://github.com/shengmojiaogexing/OpenFlash-Releases/releases/tag/v9.1.2-r8-test)**：**2026 年 12 月 29 日 — 2027 年 1 月 3 日 23:59（北京时间）**。展开 **Assets**，选择 Windows 安装版 / 便携版 EXE 或 Android APK。下载无需群码，软件授权见 [QQ 群公告](#group)。
+>
+> **到期后**，仅收起安装包子仓、关闭新授权。已通过本轮授权的客户端仍可联网使用，主仓和应用更新中心不受影响。下轮换码后需要重新验证。非开放期访问子仓可能显示 404。
 
 ---
 
