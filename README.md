@@ -113,7 +113,7 @@
 - [十大核心亮点](#features) · [这是什么](#about) · [核心功能与优势](#compare)
 - [界面预览](#preview) · [工作原理与三层抗重放架构](#principles)
 - [设备支持矩阵（127 个条目）](#models) · [闪光灯与引闪器机内图标](#icons)
-- [快速开始与使用动线](#start) · [OpenFlash / LumaFlash 并行版](#editions) · [刷机前检查](#before-flashing)
+- [快速开始与使用动线](#start) · [刷机前检查](#before-flashing)
 - [安装版、自动更新与 G1 驱动](#updates) · [命令行工作流](#cli)
 - [项目结构](#project) · [逆向与研究资料](#research) · [接入新设备](#new-device) · [测试](#tests)
 - [常见问题](#faq) · [交流群与授权](#group) · [贡献](#contribute)
@@ -471,22 +471,6 @@ python studio/server.py --port 18780 --open
 > **V860II 等 G1 设备还要先装驱动**：打开「G1-G3 刷机」，先看页面上方的 **G1 驱动**提示。V860II 全系（`03EB:2FED`）点「一键安装 G1 驱动」，按提示允许管理员权限；其它 G1 型号点「打开 Zadig」，给设备选 WinUSB。装好后让 V860II 进入 G1 升级模式、用数据线连接，点「立即扫描」，再把对应的 `V860IIC/N/S/F/O` 加入待刷清单，核对型号后刷入（G1 设备不会自己报告型号，必须手动选对；分不清就停）。
 >
 > **📱 Android 用户**：手机主应用与独立刷写工具是两个工程。安装文件见 [独立发布仓](https://github.com/shengmojiaogexing/OpenFlash-Releases)，自行构建见 [Android 主应用](android_trigger/README.md)。
-
-<a id="editions"></a>
-
-### 3.1 OpenFlash / LumaFlash 并行版怎么选？
-
-**默认使用 OpenFlash。** 在 Python 源码工坊里，勾选支持的机型后，直接在右侧「已选」清单选版本；窄屏点「查看」。同一批可以按机型分别选择，**没有全局「固件引擎」切换栏**。
-
-| 系列 | 版本与署名 |
-| --- | --- |
-| **iT30 Pro、X3 Pro、V100、V860III** | 按 [并行机型表](parallel/targets.py) 的具体卡口选择；V100 保留 **T.hiery 开发**署名。 |
-| **AD200 一代、AD200 Pro II** | 可分别选择 OpenFlash 或 LumaFlash。 |
-| **AD200 Pro、AD200 Pro A（VerA）** | **固定使用 OpenFlash**，两款都不是 Pro II。 |
-
-> Windows 独立包和 Android 应用本轮使用 OpenFlash。**需要并行版时请从带 Python 的源码工坊运行。**
-
----
 
 ### 4. All-Shoot 群拍、全卡口单组调节与 HSS / 低功率
 
