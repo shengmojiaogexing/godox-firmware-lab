@@ -127,7 +127,7 @@ class SimApiFullTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         # 这组模拟器测试覆盖已授权后的工作流，授权闸门单独在 test_access 中验证。
-        cls._access_patch = patch.object(studio_server, "_require_runtime_access", lambda: None)
+        cls._access_patch = patch.object(studio_server.ofs_updater, "access_allowed", return_value=True)
         cls._access_patch.start()
         cls.builds_dir = tempfile.mkdtemp(prefix="studio-sim-test-")
         cls.httpd = studio_server.make_server("127.0.0.1", 0, cls.builds_dir)

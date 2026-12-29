@@ -24,28 +24,19 @@ import java.util.concurrent.atomic.AtomicBoolean
 object UpdateManager {
     private val started = AtomicBoolean(false)
 
-    fun localAuthorized(activity: Activity): Boolean {
-        return try {
-            val py = Python.getInstance().getModule("mobile_studio_api")
-            JSONObject(py.callAttr("access_status_json", activity.filesDir.absolutePath).toString())
-                .optBoolean("authorized", false)
-        } catch (_: Throwable) {
-            false
-        }
-    }
-
-    fun requireAuthorized(activity: Activity, onAuthorized: () -> Unit) {
-        if (activity.isFinishing) return
+    fun requireAuthorized(activity: Activity, onCancel: () -> Unit = {}, onAuthorized: () -> Unit) {
+        if (activity.isFinishing || activity.isDestroyed) return
         Thread {
             try {
                 val py = Python.getInstance().getModule("mobile_studio_api")
                 val access = JSONObject(py.callAttr("access_status_json", activity.filesDir.absolutePath).toString())
                 activity.runOnUiThread {
+                    if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
                     if (access.optBoolean("authorized", false)) onAuthorized()
-                    else showAccess(activity, access.optString("qq_group", "546820728"), onAuthorized)
+                    else showAccess(activity, access.optString("qq_group", "546820728"), onCancel, onAuthorized)
                 }
             } catch (e: Throwable) {
-                activity.runOnUiThread { Toast.makeText(activity, "授权状态检查失败：${e.message}", Toast.LENGTH_LONG).show() }
+                activity.runOnUiThread { Toast.makeText(activity, "授权检查失败，请联网重试", Toast.LENGTH_LONG).show(); onCancel() }
             }
         }.start()
     }
@@ -60,8 +51,6 @@ object UpdateManager {
                     "4.4.0"
                 }
                 val py = Python.getInstance().getModule("mobile_studio_api")
-                val access = JSONObject(py.callAttr("access_status_json", activity.filesDir.absolutePath).toString())
-                activity.runOnUiThread { if (!access.optBoolean("authorized", false)) showAccess(activity, access.optString("qq_group", "546820728")) }
                 val json = py.callAttr("update_check_json", activity.filesDir.absolutePath, core).toString()
                 val data = JSONObject(json)
                 activity.runOnUiThread { handleResult(activity, data) }
@@ -71,31 +60,41 @@ object UpdateManager {
         }.start()
     }
 
-    private fun showAccess(activity: Activity, group: String, onAuthorized: (() -> Unit)? = null) {
-        if (activity.isFinishing) return
-        val input = EditText(activity).apply { hint = "授权码"; inputType = android.text.InputType.TYPE_CLASS_TEXT }
-        AlertDialog.Builder(activity)
-            .setTitle("需要 QQ 群授权")
-            .setMessage("请加入 QQ 群 $group 获取本轮授权码。软件下载保持公开。")
+    private fun showAccess(activity: Activity, group: String, onCancel: () -> Unit, onAuthorized: () -> Unit) {
+        val input = EditText(activity).apply { hint = "授权码" }
+        val dialog = AlertDialog.Builder(activity)
+            .setTitle("软件授权")
+            .setMessage("请加入 QQ 群 $group 获取本轮授权码。")
             .setView(input)
-            .setPositiveButton("验证") { _, _ ->
-                Thread {
-                    try {
-                        val py = Python.getInstance().getModule("mobile_studio_api")
-                        val out = JSONObject(py.callAttr("access_verify_json", activity.filesDir.absolutePath, input.text.toString()).toString())
-                        activity.runOnUiThread {
-                            val ok = out.optBoolean("authorized")
-                            Toast.makeText(activity, if (ok) "授权成功" else out.optString("error", "授权失败"), Toast.LENGTH_LONG).show()
-                            if (ok) onAuthorized?.invoke()
-                        }
-                    } catch (e: Throwable) {
-                        activity.runOnUiThread { Toast.makeText(activity, "授权失败：${e.message}", Toast.LENGTH_LONG).show() }
-                    }
-                }.start()
-            }
-            .setNegativeButton("稍后", null)
-            .setCancelable(true)
+            .setPositiveButton("验证", null)
+            .setNegativeButton("返回") { _, _ -> onCancel() }
+            .setOnCancelListener { onCancel() }
             .show()
+        val button = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+        button.setOnClickListener {
+            val code = input.text.toString().trim()
+            if (code.isBlank()) {
+                input.error = "请输入授权码"
+                return@setOnClickListener
+            }
+            button.isEnabled = false
+            Thread {
+                val result = runCatching {
+                    val py = Python.getInstance().getModule("mobile_studio_api")
+                    JSONObject(py.callAttr("access_verify_json", activity.filesDir.absolutePath, code).toString())
+                }.getOrNull()
+                activity.runOnUiThread {
+                    if (!dialog.isShowing || activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                    if (result?.optBoolean("authorized") == true) {
+                        dialog.dismiss()
+                        onAuthorized()
+                    } else {
+                        input.error = result?.optString("error", "授权失败") ?: "授权失败，请联网重试"
+                        button.isEnabled = true
+                    }
+                }
+            }.start()
+        }
     }
 
     private fun handleResult(activity: Activity, d: JSONObject) {

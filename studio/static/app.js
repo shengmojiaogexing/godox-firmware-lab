@@ -107,7 +107,7 @@
     deviceQuery: '',
     deviceOptions: {},
     access: {allowed: false, qq_group: '546820728'},
-    edition: "openflash",
+    parallelIds: new Set(),
     changingEdition: false,
     compactOptions: (function () {
       try { return window.localStorage.getItem('godox_compact_opts') !== '0'; }
@@ -201,6 +201,11 @@
           try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
           if (!res.ok || (data && data.ok === false)) {
             var err = new Error((data && data.error) || ('请求失败（HTTP ' + res.status + '）'));
+            if (data && data.access_required && state.access.allowed) {
+              ++accessSequence;
+              applyAccess({authorized:false});
+              if (!flasherIsJobActive()) openRuntimeAccess();
+            }
             err.status = res.status;
             err.data = data;
             throw err;
@@ -397,7 +402,7 @@
   function deviceSeriesMatch(dev, filter) {
     if (!filter || filter === 'all') return true;
     var fw = dev.firmware || {};
-    if (filter === 'luma') return dev.edition === 'luma';
+    if (filter === 'it') return /^it[0-9]/i.test(dev.id);
     if (filter === 'selected') return state.selected.has(dev.id);
     if (filter === 'ready') return !!(fw.present && fw.matches);
     var hay = (String(dev.id || '') + ' ' + String(dev.model || '') + ' ' + String(dev.name || '')).toLowerCase();
@@ -407,7 +412,7 @@
     if (filter === 'ad') return /\bad\d|\bqt|\bsk|\bdp|\bms\d/.test(hay);
     if (filter === 'v1') return /\bv1($|[^0-9])|\bv1[csnfop]|\bv100/.test(hay);
     if (filter === 'v860') return /v860|v850/.test(hay);
-    if (filter === 'tt') return /\btt\d|\bv350|\bv480|\bit\d|\blux/.test(hay);
+    if (filter === 'tt') return /\btt\d|\bv350|\bv480|\blux/.test(hay);
     return true;
   }
 
@@ -416,6 +421,7 @@
     var q = String(state.deviceQuery || '').trim().toLowerCase();
     if (!q) return true;
     var identity = [dev.id, dev.model, dev.name].join(' ').toLowerCase().replace(/[\s_.-]/g, '');
+    if (q === 'lumaflash') return !!dev.parallel_available;
     if (identity.includes(q.replace(/[\s_.-]/g, '')) && /[a-z0-9]/.test(q)) return true;
     var hay = [dev.id, dev.model, dev.name, dev.stock_version, deviceExpectedProtocol(dev), dev.firmware_version, dev.contributor, dev.notes, dev.kind === 'trigger' ? '引闪器 trigger' : '闪光灯 flash']
       .join(' ').toLowerCase();
@@ -424,6 +430,9 @@
 
   function contribBadgeHtml(dev, compact) {
     var c = String((dev && dev.contributor) || '').trim();
+    if (dev && dev.edition === 'luma' && c !== 'LumaFlash') {
+      return '<span class="dev-contrib-badge' + (compact ? ' is-xs' : '') + '" title="基于 ' + esc(c) + ' 的固件">LumaFlash 开发</span>';
+    }
     if (!c) return '';
     return '<span class="dev-contrib-badge' + (compact ? ' is-xs' : '') + '" title="由 ' + esc(c) + ' 开发功能基线并融合进 Studio">' +
       esc(c) + ' 开发</span>';
@@ -433,18 +442,75 @@
     return groupKey === 'trigger' ? dev.kind === 'trigger' : dev.kind !== 'trigger';
   }
 
-  function openRuntimeAccess() {
-    openModal('<div class="modal-head"><h3>需要 QQ 群授权</h3><p>软件下载保持公开。固件生成、并行版切换和刷写功能需要本轮授权码。</p></div><div class="modal-body"><p>请加入 QQ 群 <b>546820728</b> 获取当前授权码。</p><input class="modal-input" id="runtime-access-code" maxlength="40" placeholder="输入授权码" autocomplete="off"><p class="modal-error hidden" id="runtime-access-error"></p><div class="modal-actions"><button class="btn btn-primary" id="runtime-access-submit">验证并继续</button></div></div>');
+  var accessSequence = 0;
+  function applyAccess(data) {
+    var allowed = data.authorized === true;
+    state.access = Object.assign(state.access, data, {allowed: allowed});
+    $('runtime-access-btn').textContent = allowed ? '已授权' : '输入授权码';
+    if (!allowed) {
+      stopFlasherWatch();
+      cancelFlasherCountdown();
+      if (state.activeView === 'synergy' || (state.activeView === 'flasher' && !flasherIsJobActive())) setView('studio');
+    }
+    updateSelectionUI();
+    return allowed;
+  }
+
+  function openRuntimeAccess(resume) {
+    if (typeof resume !== 'function') resume = null;
+    var group = esc(state.access.qq_group || '546820728');
+    var info = state.access.message || (state.access.open === false ?
+      '当前已关闭新授权。已授权用户可以继续使用。' : '验证通过后，本轮无需重复输入。');
+    openModal('<div class="modal-head"><h3>软件授权</h3><p>请加入 QQ 群 <b>' + group +
+      '</b> 获取本轮授权码。</p></div><form class="modal-body" id="access-form"><input class="modal-input" id="runtime-access-code" maxlength="64" placeholder="输入授权码" aria-label="QQ 群授权码" autocomplete="off" required>' +
+      '<p class="access-info">' + esc(info) + '</p><p role="alert" class="modal-error hidden" id="runtime-access-error"></p>' +
+      '<div class="modal-actions"><button class="btn btn-soft" type="button" id="retry-access">重新检查</button><button class="btn btn-primary" type="submit" id="runtime-access-submit">验证并继续</button></div></form>');
     var input = $('runtime-access-code'), error = $('runtime-access-error'), button = $('runtime-access-submit');
-    button.onclick = function () {
-      var code = input.value.trim(); if (!code) { error.textContent = '请输入授权码'; error.classList.remove('hidden'); return; }
-      button.disabled = true; error.classList.add('hidden');
-      apiPost('/api/access/verify', {code: code}).then(function () { state.access.allowed = true; closeModal(); updateSelectionUI(); toast('success', '授权成功', '本轮功能已开放。'); }).catch(function (err) { error.textContent = err.message || '授权失败'; error.classList.remove('hidden'); button.disabled = false; });
+    $('retry-access').onclick = async function () {
+      var ok = await checkRuntimeAccess();
+      if (!input.isConnected) return;
+      if (!ok) return openRuntimeAccess(resume);
+      closeModal();
+      if (resume) resume();
+    };
+    $('access-form').onsubmit = async function (ev) {
+      ev.preventDefault();
+      if (button.disabled || !input.value.trim()) return;
+      button.disabled = true;
+      error.classList.add('hidden');
+      try {
+        var data = await apiPost('/api/access/verify', {code:input.value.trim()});
+        if (!data.authorized) throw new Error('授权未通过');
+        ++accessSequence;
+        applyAccess(data);
+        syncKeyPresetsFromServer();
+        loadHistory();
+        if (!input.isConnected) return;
+        closeModal();
+        toast('success','授权成功','');
+        if (resume) resume();
+      } catch (err) {
+        error.textContent = err.message || '授权失败';
+        error.classList.remove('hidden');
+        button.disabled = false;
+      }
     };
   }
 
-  function checkRuntimeAccess() {
-    return apiGet('/api/access').then(function (data) { state.access = Object.assign(state.access, data); updateSelectionUI(); return data; }).catch(function () { state.access.allowed = false; updateSelectionUI(); return state.access; });
+  async function checkRuntimeAccess() {
+    if (state.mock) return false;
+    var seq = ++accessSequence;
+    var data;
+    try { data = await apiGet('/api/access'); }
+    catch (_) { data = {authorized:false, message:'无法连接本地授权服务'}; }
+    if (seq !== accessSequence) return state.access.allowed;
+    return applyAccess(data);
+  }
+
+  function requireAccess(resume) {
+    if (state.mock) { toast('info','示例预览不连接设备','请从本机工坊进入刷机台。'); return; }
+    if (!state.access.allowed) { openRuntimeAccess(resume); return; }
+    checkRuntimeAccess().then(function (ok) { if (ok) resume(); else openRuntimeAccess(resume); });
   }
 
   function deviceCaps(dev, opts) {
@@ -458,8 +524,22 @@
     if (keys.includes('min_power') || keys.includes('min_power_level')) caps.push('最低功率');
     if (keys.includes('key_menu14') || keys.includes('badge')) caps.push('配对显示');
     if (keys.some(function (k) { return k.indexOf('preset') >= 0; })) caps.push('机内预设');
-    if (!caps.length) caps.push(deviceExpectedProtocol(dev) + ' · ' + deviceKindLabel(dev.kind));
+    if (!caps.length) return '';
     return caps.map(function (text) { return '<span class="device-cap-tag">' + esc(text) + '</span>'; }).join('');
+  }
+
+  // Distinct silhouettes help distinguish similar model names at small sizes.
+  function modelIcon(dev) {
+    var type = dev.kind === 'trigger' ? (/^x3/.test(dev.id) ? 'touch' : 'trigger') :
+      /^ad|^p2400/.test(dev.id) ? 'strobe' : /^v1|^it/.test(dev.id) ? 'round' : 'flash';
+    var paths = {
+      touch: '<rect x="6" y="3" width="20" height="24" rx="6"/><rect x="9" y="6" width="14" height="14" rx="3"/><path d="M12 10h8m-8 3h5m-5 3h7m-5 7h4m-6 6h8M28 9v6"/>',
+      trigger: '<path d="M5 9q1-5 6-5h10q5 0 6 5l2 13q0 3-3 3H6q-3 0-3-3Z"/><rect x="9" y="7" width="14" height="9" rx="1"/><path d="M11 28h10M8 20h2m12 0h2"/><circle cx="16" cy="20.5" r="2.4"/>',
+      strobe: '<rect x="3" y="8" width="23" height="14" rx="4"/><path d="M22 8v14m4-11 3-2v12l-3-2M7 12h8m-8 3h5M12 22v4h6v-4m-8 6h10"/><circle cx="18" cy="17" r="1.5"/>',
+      round: '<circle cx="16" cy="10" r="8"/><circle cx="16" cy="10" r="5.2"/><path d="M10 16v9q0 2 2 2h8q2 0 2-2v-9M13 21h6m-5 3h4m-6 6h8"/>',
+      flash: '<rect x="5" y="3" width="22" height="12" rx="3"/><path d="M9 7h14M9 10h14M9 15l1 10q0 2 2 2h8q2 0 2-2l1-10M13 19h6m-5 4h4m-6 7h8"/>'
+    };
+    return '<span class="model-icon ' + type + '"><svg viewBox="0 0 32 32" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + paths[type] + '</svg></span>';
   }
 
   function deviceCardHtml(dev) {
@@ -469,75 +549,53 @@
     var isFetchable = !isReady && !!fw.fetchable;
     var needUpload = !isReady && !isFetchable;
     var isFetchingOne = !!state.fetchingDeviceIds[dev.id] || (state.fetchingFirmware && isFetchable);
-    var kindClass = dev.kind === 'trigger' ? 'kind-trigger' : 'kind-flash';
-    var icoClass = dev.kind === 'trigger' ? 'ico-trigger' : 'ico-flash';
-    var kindIcon = dev.kind === 'trigger' ? ICON.trigger : ICON.flash;
-    var devOpts = normalizeDeviceOptions(dev);
-    var pVer = patchedFwVersion(dev);
+
+    var statusText = isReady ? '已就绪' : (isFetchable ? '可拉取' : '待上传');
+    var statusClass = isReady ? 'is-ready' : (isFetchable ? 'is-fetchable' : 'is-missing');
+    var actionHtml = isFetchable
+      ? '<button type="button" class="btn btn-soft btn-amber btn-xs device-fetch-one" data-device-id="' + esc(dev.id) + '"' +
+          (isFetchingOne ? ' disabled' : '') + '>' + svg(ICON.cloudDownload) + '<span>' + (isFetchingOne ? '拉取中…' : '拉取原版') + '</span></button>' +
+        '<button type="button" class="btn btn-ghost btn-xs device-upload" data-device-id="' + esc(dev.id) + '">' + svg(ICON.upload) + '<span>上传</span></button>'
+      : (needUpload
+        ? '<button type="button" class="btn btn-ghost btn-xs device-upload" data-device-id="' + esc(dev.id) + '">' + svg(ICON.upload) + '<span>上传原版</span></button>'
+        : '');
     return '' +
-      '<article class="device-card' + (selected ? ' is-selected' : '') + (needUpload ? ' needs-firmware' : '') + (isFetchable ? ' is-fetchable' : '') + '"' +
-      ' data-testid="device-card" data-device-id="' + esc(dev.id) + '"' +
-      ' role="checkbox" aria-checked="' + (selected ? 'true' : 'false') + '" tabindex="0">' +
-        '<label class="device-check" title="选择此设备">' +
-          '<input type="checkbox" class="sr-only" data-testid="device-select" data-device-id="' + esc(dev.id) + '"' +
-            (selected ? ' checked' : '') + ' aria-label="选择 ' + esc(dev.name) + '">' +
-          '<span class="check" aria-hidden="true">' + svg(ICON.check) + '</span>' +
-        '</label>' +
-        '<div class="device-head">' +
-          '<span class="device-kind-ico ' + icoClass + '" aria-hidden="true">' + svg(kindIcon) + '</span>' +
-          '<div class="device-id">' +
-            '<h3 class="device-model">' + esc(dev.model || dev.name) + '</h3>' +
-            '<div class="device-sub">' +
-              '<span class="kind-tag ' + kindClass + '">' + deviceKindLabel(dev.kind) + '</span>' +
-              '<span class="device-ver mono">' + esc(deviceExpectedProtocol(dev)) +
-                (dev.stock_version ? ' · 原厂 ' + esc(dev.stock_version) : '') + '</span>' +
-              '<span class="device-ver-patched mono" title="刷入补丁后的机内显示版本号">→ ' + esc(pVer) + '</span>' +
-              editionTag(dev) + contribBadgeHtml(dev, false) +
-              (devOpts.length ? '<span class="device-opt-tag" title="该设备支持 ' + devOpts.length + ' 项可选固件增强">+' + devOpts.length + ' 增强</span>' : '') +
-            '</div>' +
-          '</div>' +
-        '</div>' +
-        '<div class="device-cap-tags">' + deviceCaps(dev, devOpts) + '</div>' +
-        (dev.danger_warning
-          ? '<div class="device-danger-banner" role="alert"><strong>' + ico('alert', 13) + ' 警示：</strong>' + esc(dev.danger_warning) + '</div>'
-          : '') +
-        '<p class="device-notes" title="' + esc(dev.notes || dev.name) + '">' + esc(dev.notes || dev.name) + '</p>' +
-        '<div class="device-foot">' +
-          firmwareBadge(dev) +
-          '<span class="device-size">' + esc(fmtSize(fw.size)) + '</span>' +
-        '</div>' +
-        '<div class="device-meta">' +
-          '<span class="sha" title="原厂固件 sha256">sha ' + esc(shortSha(fw.sha256 || dev.original_sha256, 10, 8)) + '</span>' +
-          (dev.base ? '<span class="device-base">' + esc(dev.base) + '</span>' : '') +
-        '</div>' +
-        (isFetchable
-          ? '<div class="device-card-actions">' +
-              '<button type="button" class="btn btn-soft btn-amber btn-xs device-fetch-one" data-device-id="' + esc(dev.id) + '"' +
-                (isFetchingOne ? ' disabled' : '') + '>' +
-                svg(ICON.cloudDownload) + '<span>' + (isFetchingOne ? '拉取中…' : '立即拉取') + '</span></button>' +
-              '<button type="button" class="btn btn-ghost btn-xs device-upload" data-device-id="' + esc(dev.id) + '">' +
-                svg(ICON.upload) + '<span>手动上传</span></button>' +
-            '</div>'
-          : (needUpload
-            ? '<button type="button" class="btn btn-ghost btn-xs device-upload" data-device-id="' + esc(dev.id) + '">' +
-              svg(ICON.upload) + '<span>上传原厂固件</span></button>'
-            : '')) +
-      '</article>';
+      '<article class="device-card device-row' + (selected ? ' is-selected' : '') + (needUpload ? ' needs-firmware' : '') + (isFetchable ? ' is-fetchable' : '') +
+      '" data-testid="device-card" data-device-id="' + esc(dev.id) + '">' +
+        '<label class="device-check"><input type="checkbox" class="sr-only" data-testid="device-select" data-device-id="' + esc(dev.id) + '"' +
+        (selected ? ' checked' : '') + ' aria-label="选择 ' + esc(dev.name) + '"><span class="check">' + svg(ICON.check) + '</span></label>' +
+        modelIcon(dev) +
+        '<div class="model-info"><strong>' + esc(dev.model || dev.name) + '</strong>' +
+        '<small>' + esc(deviceExpectedProtocol(dev)) + (dev.stock_version ? ' · ' + esc(dev.stock_version) : '') + '</small></div>' +
+        '<div class="model-foot"><span class="device-state ' + statusClass + '">' + statusText + '</span>' +
+        contribBadgeHtml(dev,true) +
+        '<button type="button" class="row-more" aria-haspopup="dialog" aria-label="' + esc(dev.model) + ' 固件详情">详情</button></div>' +
+        (actionHtml ? '<div class="device-card-actions">' + actionHtml + '</div>' : '') +
+        (dev.danger_warning ? '<div class="device-danger-banner" role="alert">' + esc(dev.danger_warning) + '</div>' : '') +
+        '</article>';
+  }
+
+  function modelDetails(dev) {
+    var fw = dev.firmware || {};
+    var opts = normalizeDeviceOptions(dev);
+    openModal('<div class="modal-head"><h3>' + esc(dev.model || dev.name) + '</h3><p>' +
+      esc(deviceExpectedProtocol(dev)) + ' · ' + esc(dev.stock_version || '原版') + ' → ' + esc(patchedFwVersion(dev)) + ' · ' +
+      (dev.edition === 'luma' ? 'LumaFlash' : 'OpenFlash') + '</p></div><div class="modal-body model-detail">' +
+      (dev.danger_warning ? '<div class="device-danger-banner">' + esc(dev.danger_warning) + '</div>' : '') +
+      '<div class="device-cap-tags">' + deviceCaps(dev,opts) + '</div><p>' + esc(dev.notes || dev.name) +
+      '</p><small>' + opts.length + ' 项增强 · ' + esc(fmtSize(fw.size)) + ' · ' + esc(dev.base || '') +
+      '</small><br><code>SHA-256 ' + esc(fw.sha256 || dev.original_sha256 || '—') + '</code></div>');
   }
 
   function bindDeviceCards() {
     Array.prototype.forEach.call(els.devicesGrid.querySelectorAll('[data-testid="device-card"]'), function (card) {
       var id = card.getAttribute('data-device-id');
       card.addEventListener('click', function (ev) {
-        if (ev.target.closest('button, label, input, a')) return;
+        if (ev.target.closest('button, label, input, a, .row-details, .device-danger-banner')) return;
         toggleDevice(id);
       });
-      card.addEventListener('keydown', function (ev) {
-        if (ev.key === ' ' || ev.key === 'Enter') {
-          ev.preventDefault();
-          toggleDevice(id);
-        }
-      });
+      var more = card.querySelector('.row-more');
+      more.onclick = function () { modelDetails(deviceById(id)); };
       var box = card.querySelector('[data-testid="device-select"]');
       if (box) {
         box.addEventListener('change', function () {
@@ -675,7 +733,7 @@
     var card = document.querySelector('[data-testid="device-card"][data-device-id="' + id + '"]');
     if (card) {
       card.classList.toggle('is-selected', on);
-      card.setAttribute('aria-checked', on ? 'true' : 'false');
+
       var box = card.querySelector('[data-testid="device-select"]');
       if (box && box.checked !== on) box.checked = on;
     }
@@ -684,20 +742,22 @@
 
   function updateSelectionUI() {
     var n = state.selected.size;
+    renderPicked();
     if (els.selectedBadge) els.selectedBadge.textContent = '已选 ' + n + ' 台';
     if (els.sumDevices) {
       els.sumDevices.textContent = n ? (Array.from(state.selected).map(function (id) {
-        var d = deviceById(id); return d ? (d.model || d.name) : id;
+        var d = deviceById(id); return d ? (d.model || d.name) + (d.edition === 'luma' ? ' · LumaFlash' : '') : id;
       }).join(' / ')) : '—';
     }
+    if ($('prompt-access')) $('prompt-access').hidden = state.access.allowed;
     if (els.btnGenerate) {
-      els.btnGenerate.disabled = !(n > 0 && state.key.valid) || state.generating || !state.access.allowed;
+      els.btnGenerate.disabled = state.changingEdition || !(n > 0 && state.key.valid) || state.generating || !state.access.allowed;
     }
     if (els.btnDirectFlash) {
-      els.btnDirectFlash.disabled = !(n >= 1 && state.key.valid) || state.generating || !state.access.allowed;
+      els.btnDirectFlash.disabled = state.changingEdition || !(n >= 1 && state.key.valid) || state.generating || !state.access.allowed;
       var dfLbl = $('direct-flash-label');
       if (dfLbl) {
-        dfLbl.textContent = n > 1 ? ('导入自动连刷队列 (' + n + ' 台)') : '免导出 · 一键直刷';
+        dfLbl.textContent = n > 1 ? ('转到刷机台 (' + n + ' 台)') : '转到刷机台';
       }
     }
     if (els.generateHint) {
@@ -717,6 +777,7 @@
       else if (manualMissingCnt > 0) els.generateHint.textContent = n + ' 台（' + manualMissingCnt + ' 台需上传原厂固件）';
       else els.generateHint.textContent = n + ' 台就绪';
     }
+    if (!state.access.allowed && els.generateHint) els.generateHint.textContent = '请先输入 QQ 群授权码';
     if (els.keyTarget) {
       els.keyTarget.textContent = n ? (n + ' 台') : '0 台';
       els.keyTarget.classList.toggle('is-ready', n > 0);
@@ -982,8 +1043,8 @@
     root.innerHTML =
       '<div class="dev-options-head">' +
         '<div class="dev-options-head-left">' +
-          '<span class="dev-options-title">设备增强选项' + (state.edition === 'luma' ? ' · 并行版' : '') + '</span>' +
-          '<span class="dev-options-hint">' + (state.compactOptions ? '简洁样式（悬停看说明）' : '详情模式 · 默认与原厂一致') + '</span>' +
+          '<span class="dev-options-title">单机微调</span>' +
+          '<span class="dev-options-hint">' + (state.compactOptions ? '简洁样式（悬停看说明）' : '各机型独立保存设置') + '</span>' +
         '</div>' +
         '<button type="button" class="dev-options-mode-btn" id="dev-opt-mode-toggle" aria-pressed="' + (state.compactOptions ? 'true' : 'false') + '">' +
           (state.compactOptions ? '显示详情' : '简洁样式') +
@@ -1045,7 +1106,7 @@
         return '' +
           '<div class="dev-options-card">' +
             '<div class="dev-options-card-head">' +
-              '<strong>' + esc(g.dev.model || g.dev.name) + '</strong>' +
+              '<strong>' + esc(g.dev.model || g.dev.name) + '</strong>' + contribBadgeHtml(g.dev,true) +
               '<span class="mono">' + esc(g.dev.firmware_version || g.dev.id) + '</span>' +
             '</div>' +
             '<div class="switch-list">' + rows + '</div>' +
@@ -1096,7 +1157,7 @@
       var total = 0;
       var picked = 0;
       state.devices.forEach(function (dev) {
-        if (!deviceInGroup(dev, key)) return;
+        if (!deviceInGroup(dev, key) || !matchesDeviceFilter(dev)) return;
         total += 1;
         if (state.selected.has(dev.id)) picked += 1;
       });
@@ -2146,8 +2207,8 @@
     if (els.btnDirectFlash) {
       els.btnDirectFlash.disabled = on || !(state.selected.size === 1 && state.key.valid);
     }
-    if (els.generateLabel) els.generateLabel.textContent = on ? '正在生成…' : '生成并导出';
-    syncWizardGates();
+    if (els.generateLabel) els.generateLabel.textContent = on ? '正在生成…' : '生成固件';
+    updateSelectionUI();
   }
 
   function renderProgress(hasAutoFetch) {
@@ -2194,7 +2255,7 @@
     });
     setGenerating(true);
     renderProgress(hasAutoFetch);
-    gotoStep(3, { silent: true });
+    gotoStep(3);
     var body = {
       key: state.key.hex,
       ar_secret: state.arSecret || '',
@@ -2203,7 +2264,10 @@
       container: els.optContainer ? els.optContainer.checked : false,
       auto_fetch: true
     };
-    body.edition = state.edition;
+    body.editions = {};
+    body.devices.forEach(function (id) {
+      if (state.parallelIds.has(id)) body.editions[id] = 'luma';
+    });
     var activeOpts = collectNonDefaultOptions();
     if (activeOpts) body.options = activeOpts;
     apiPost('/api/generate', body).then(function (data) {
@@ -2618,55 +2682,66 @@
 
   /* -------------------------------------------------------- 数据加载 */
   var optionBanks = {openflash: {}, luma: {}};
-  function editionTag(dev) {
-    // 并行版来源沿用 T.hiery 既有的贡献者徽章，固件卡片保持同一套信息层级。
-    if (dev.edition === 'luma') return '';
-    if (state.edition !== 'luma') return '';
-    return '<span class="engine-tag">OpenFlash' +
-      (dev.id === 'ad200' || dev.id === 'ad200a' ? ' · 固定' : '') + '</span>';
+  var originals = new Map();
+  function renderPicked() {
+    var list = $('picked-models');
+    if (!list) return;
+    var picked = Array.from(state.selected).map(deviceById).filter(Boolean);
+    var pending = picked.filter(function (d) { return !d.firmware.matches; });
+    var manual = pending.filter(function (d) { return !d.firmware.fetchable; });
+    $('btn-clear-select').disabled = !picked.length;
+    $('toggle-picked').disabled = !picked.length;
+    if (!picked.length) {
+      document.querySelector('.selection-rail').classList.remove('expanded');
+      $('toggle-picked').setAttribute('aria-expanded','false');
+      $('toggle-picked').textContent = '查看';
+    }
+    $('pick-status').textContent = state.changingEdition ? '正在读取机型选项…' :
+      manual.length ? manual.length + ' 台需要上传原版固件' :
+      pending.length ? '生成时自动获取 ' + pending.length + ' 份原版固件' :
+      picked.length ? '原版固件已就绪' : '可同时选择引闪器和闪光灯';
+    list.innerHTML = picked.map(function (d) {
+      var name = esc(d.model || d.name);
+      return '<div class="pick-item"><b>' + name + '</b>' +
+        (d.parallel_available ? '<select data-source="' + esc(d.id) + '" aria-label="' + name + ' 固件版本"' +
+          (state.changingEdition ? ' disabled' : '') + '><option value="openflash">OpenFlash</option><option value="luma"' +
+          (d.edition === 'luma' ? ' selected' : '') + '>LumaFlash</option></select>' : '<small>' + esc(deviceExpectedProtocol(d)) + '</small>') +
+        '<button type="button" data-remove="' + esc(d.id) + '" aria-label="移除 ' + name + '">' + ico('close',14) + '</button></div>';
+    }).join('') || '<div class="pick-empty">' + ico('layers',30) + '<b>还没有选择机型</b><span>勾选设备，或载入常用组合</span></div>';
   }
 
-  function switchEdition(next) {
-    if (state.mock) { toast('info', '请使用本地工坊切换版本', ''); return; }
-    if (!state.access.allowed) { openRuntimeAccess(); return; }
-    if (next === state.edition || state.changingEdition) return;
-    if (state.loading || state.generating || state.fetchingFirmware || flasherIsJobActive()) {
-      toast('warning', '当前任务完成后再切换', ''); return;
-    }
+  async function chooseSource(id, next) {
+    var old = deviceById(id);
+    if (!old || !old.parallel_available || state.loading || state.changingEdition || state.generating ||
+        state.fetchingFirmware || flasherIsJobActive()) { renderPicked(); return; }
     pauseAutoFlash();
     state.changingEdition = true;
-    var previous = state.edition;
-    var note = $('engine-note');
-    note.textContent = '正在核对版本与机型…';
-    apiGet('/api/devices?edition=' + next).then(function (data) {
-      if (data.edition !== next || !data.devices.length) throw new Error('工坊版本不匹配');
-      if (state.generating || flasherIsJobActive() || state.loading) throw new Error('当前有任务，请完成后再切换');
-      data.devices.forEach(function (dev) {
-        var old = deviceById(dev.id);
-        if (dev.edition !== 'luma' && (!old || old.edition !== 'luma')) return;
-        optionBanks[previous][dev.id] = state.deviceOptions[dev.id] || {};
-        state.deviceOptions[dev.id] = optionBanks[next][dev.id] || {};
-        appliedPowerRanges.delete(dev.id);
-      });
-      state.edition = next;
-      state.devices = data.devices;
-      document.querySelectorAll('[data-engine]').forEach(function (b) {
-        b.setAttribute('aria-pressed', String(b.dataset.engine === next));
-      });
-      $('filter-luma').classList.toggle('hidden', next !== 'luma');
-      $('fl-edition').textContent = next === 'luma' ? '并行版 · Pro / Pro A 固定 OpenFlash' : 'OpenFlash';
-      note.textContent = next === 'luma'
-        ? 'iT30 Pro、X3 Pro、V100、AD200 初代及 Pro II、V860 III 使用并行版。AD200 Pro、Pro A 和其他设备仍用 OpenFlash。'
-        : '当前使用 OpenFlash。切换版本会保留已选机型。';
-      if (state.deviceFilter === 'luma' && next !== 'luma') resetDeviceFilter();
-      else renderDevices();
+    updateSelectionUI();
+    try {
+      var row = originals.get(id);
+      if (next === 'luma') {
+        var data = await apiGet('/api/devices?edition=luma');
+        row = data.devices.find(function (d) { return d.id === id && d.edition === 'luma'; });
+      }
+      if (!row || deviceById(id) !== old || flasherIsJobActive()) throw new Error('设备列表已改变，请重新选择');
+      var prev = old.edition || 'openflash';
+      optionBanks[prev][id] = {options:state.deviceOptions[id], power:appliedPowerRanges.get(id)};
+      var saved = optionBanks[next][id] || {};
+      state.deviceOptions[id] = saved.options || {};
+      state.devices[state.devices.indexOf(old)] = row;
+      if (next === 'luma') state.parallelIds.add(id);
+      else state.parallelIds.delete(id);
+      var u = state.flasher.unified;
+      if (saved.power && saved.power.min === u.min_power && saved.power.max === u.max_power) appliedPowerRanges.set(id,saved.power);
+      else if (saved.power || u.min_power !== '1024' || u.max_power !== '1.1') applyPowerRangeToDevice(id,u.min_power,u.max_power);
+      else appliedPowerRanges.set(id, {min:u.min_power,max:u.max_power});
       renderFlasherDirectOptions();
-      renderFlasherQueue();
-      renderFlasherCompatibility();
-    }).catch(function (err) {
-      note.textContent = '当前使用 ' + (state.edition === 'luma' ? 'LumaFlash 并行版' : 'OpenFlash');
-      toast('error', '版本切换失败', err.message);
-    }).finally(function () { state.changingEdition = false; });
+    } catch (err) {
+      toast('error', '固件版本未切换', err.message);
+    } finally {
+      state.changingEdition = false;
+      renderDevices();
+    }
   }
 
   function loadDevices() {
@@ -2677,8 +2752,17 @@
         '<div class="skeleton-card"></div><div class="skeleton-card"></div><div class="skeleton-card"></div>' +
         '</div></div>';
     }
-    return apiGet(state.edition === 'luma' ? '/api/devices?edition=luma' : '/api/devices').then(function (data) {
-      state.devices = data.devices || [];
+    var requests = [apiGet('/api/devices')];
+    if (state.parallelIds.size) requests.push(apiGet('/api/devices?edition=luma'));
+    return Promise.all(requests).then(function (responses) {
+      var data = responses[0];
+      originals = new Map(data.devices.map(function (d) { return [d.id,d]; }));
+      state.devices = data.devices.map(function (d) {
+        if (!state.parallelIds.has(d.id)) return d;
+        var row = responses[1].devices.find(function (item) { return item.id === d.id && item.edition === 'luma'; });
+        if (!row) throw new Error('无法读取已选的 LumaFlash 固件');
+        return row;
+      });
       state.keyRules = data.key_rules || null;
       var ids = {};
       state.devices.forEach(function (d) { ids[d.id] = true; });
@@ -2740,7 +2824,7 @@
   }
 
   function bootData() {
-    loadDevices().then(function () { loadHistory(); }).catch(function () { /* handled */ });
+    loadDevices().then(function () { if (state.access.allowed) loadHistory(); }).catch(function () { /* handled */ });
   }
 
   /* ------------------------------------------------------------ 事件 */
@@ -2767,13 +2851,13 @@
     syncWizardGates();
     syncFlowToWizard();
     if (!opts.silent) {
-      var cur = wizStepEl(n);
+      var cur = document.querySelector('.pipeline');
       if (cur && cur.scrollIntoView) {
         try { cur.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) { cur.scrollIntoView(); }
       }
     }
     if (n === 2 && els.keyInput && opts.focusKey) {
-      try { els.keyInput.focus(); } catch (e) { /* noop */ }
+      try { els.keyInput.focus({preventScroll:true}); } catch (e) { /* noop */ }
     }
   }
 
@@ -2783,26 +2867,34 @@
     var keyOk = !!(state.key && state.key.valid);
     var next1 = document.querySelector('[data-wiz-next="1"]');
     if (next1) {
-      next1.disabled = n === 0;
-      next1.innerHTML = n === 0
-        ? '<span>请先勾选设备</span>'
-        : ('<span>下一步：设置密钥（已选 ' + n + ' 台）</span>' + ico('arrowRight', 15));
+      var missing = Array.from(state.selected).some(function (id) {
+        var d = deviceById(id);
+        return !d || (!d.firmware.matches && !d.firmware.fetchable);
+      });
+      next1.disabled = !n || missing || state.changingEdition;
+      next1.innerHTML = '<span>' + (missing ? '请先上传原版' : '配置固件') + '</span>' + ico('arrowRight',15);
+      els.stepKey.disabled = next1.disabled;
+      els.stepBuild.disabled = !state.build && !state.generating;
+      els.stepDevices.disabled = state.generating;
+      if (state.generating) els.stepKey.disabled = true;
     }
     var hint2 = $('wiz2-hint');
     if (hint2) {
-      if (state.generating) hint2.textContent = '正在生成…';
+      if (!state.access.allowed) hint2.textContent = '请先输入 QQ 群授权码';
+      else if (state.generating) hint2.textContent = '正在生成…';
       else if (!keyOk) hint2.textContent = '待输入合法 4 位十六进制密钥';
       else if (n === 0) hint2.textContent = '待勾选设备';
-      else hint2.textContent = '就绪 · 点击「生成并导出」';
+      else hint2.textContent = '已就绪，可以生成固件';
     }
   }
 
   /* 顶部流程条跟随当前步骤 */
   function syncFlowToWizard() {
+    updateFlow();
     var s = state.wizardStep || 1;
     setFlowStep(els.stepDevices, s > 1, s === 1);
     setFlowStep(els.stepKey, s > 2, s === 2);
-    setFlowStep(els.stepBuild, s === 3 && !!state.build, s === 3 && !state.build);
+    setFlowStep(els.stepBuild, false, s === 3);
   }
 
   function bindWizard() {
@@ -2849,9 +2941,19 @@
   function bindEvents() {
     if ($('btn-identify-stock')) $('btn-identify-stock').onclick = identifyStockDialog;
     if ($('btn-device-kits')) $('btn-device-kits').onclick = deviceKitDialog;
-    document.querySelectorAll('[data-engine]').forEach(function (button) {
-      button.onclick = function () { switchEdition(button.dataset.engine); };
-    });
+    $('toggle-picked').onclick = function () {
+      var rail = document.querySelector('.selection-rail');
+      var expanded = rail.classList.toggle('expanded');
+      this.setAttribute('aria-expanded',String(expanded));
+      this.textContent = expanded ? '收起' : '查看';
+    };
+    $('picked-models').onclick = function (e) {
+      var btn = e.target.closest('[data-remove]');
+      if (btn) setDeviceSelected(btn.dataset.remove,false);
+    };
+    $('picked-models').onchange = function (e) {
+      if (e.target.dataset.source) chooseSource(e.target.dataset.source,e.target.value);
+    };
     if (els.btnRefresh) els.btnRefresh.addEventListener('click', function () {
       els.btnRefresh.classList.add('spinning');
       bootData();
@@ -2876,6 +2978,7 @@
     });
     if (els.deviceSearch) {
       els.deviceSearch.addEventListener('input', function () {
+        els.devicesGrid.scrollTop = 0;
         state.deviceQuery = els.deviceSearch.value || '';
         if (els.deviceSearchClear) els.deviceSearchClear.classList.toggle('hidden', !state.deviceQuery);
         renderDevices();
@@ -2893,6 +2996,7 @@
       els.deviceFilterChips.addEventListener('click', function (ev) {
         var btn = ev.target && ev.target.closest ? ev.target.closest('[data-filter]') : null;
         if (!btn) return;
+        els.devicesGrid.scrollTop = 0;
         state.deviceFilter = btn.getAttribute('data-filter') || 'all';
         Array.prototype.forEach.call(els.deviceFilterChips.querySelectorAll('[data-filter]'), function (b) {
           b.classList.toggle('is-active', b === btn);
@@ -2967,11 +3071,11 @@
     var jumpHist = $('btn-jump-history');
     if (jumpHist) jumpHist.addEventListener('click', function () {
       var drawer = $('history-drawer');
-      if (drawer) drawer.open = true;
+      if (drawer) { drawer.open = true; drawer.scrollIntoView({block:'start'}); }
     });
     document.addEventListener('keydown', function (ev) {
       if (ev.key === 'Escape') { closeModal(); return; }
-      if (ev.key === 'Enter' && !isTypingTarget(document.activeElement) && !state.generating) {
+      if (ev.key === 'Enter' && !document.activeElement.closest('button,summary,a,[role=dialog]') && !isTypingTarget(document.activeElement) && !state.generating) {
         if (state.activeView === 'studio' && state.wizardStep === 2 && state.selected.size > 0 && state.key.valid) {
           ev.preventDefault();
           generate();
@@ -3129,7 +3233,12 @@
     });
   }
 
-  function setView(viewName) {
+  function setView(viewName, checked) {
+    if ((viewName === 'flasher' || viewName === 'synergy') && !checked &&
+        !(viewName === 'flasher' && flasherIsJobActive())) {
+      requireAccess(function () { setView(viewName, true); });
+      return;
+    }
     var next = (viewName === 'catalog' || viewName === 'synergy' || viewName === 'flasher') ? viewName : 'studio';
     state.activeView = next;
     var views = {
@@ -4701,8 +4810,9 @@
     // 队列计数与生效参数已直接内联在队列卡中呈现
   }
 
-  function directFlashFromWizard() {
-    if (state.selected.size < 1 || !state.key.valid) return;
+  function directFlashFromWizard(checked) {
+    if (checked !== true) return requireAccess(function () { directFlashFromWizard(true); });
+    if (state.changingEdition || state.selected.size < 1 || !state.key.valid) return;
     var pickedIds = Array.from(state.selected);
     state.flasher.directKind = 'patch';
     state.flasher.directKey = (state.key.hex || '').replace(/^0x/i, '');
@@ -4723,7 +4833,7 @@
     saveFlasherPrefs();
     syncFlasherUnifiedDOM();
     setFlasherSourceMode('direct');
-    setView('flasher');
+    setView('flasher', true);
     renderFlasherQueue();
 
     if (pickedIds.length > 1) {
@@ -5073,9 +5183,10 @@
     renderFlasherJob();
   }
 
-  function openFlasherWithBuild(buildId, filename) {
+  function openFlasherWithBuild(buildId, filename, checked) {
+    if (!checked) return requireAccess(function () { openFlasherWithBuild(buildId,filename,true); });
     setFlasherSourceMode('file');
-    setView('flasher');
+    setView('flasher', true);
     flasherInspectBuild(buildId, filename);
   }
 
@@ -5121,6 +5232,7 @@
   }
 
   function flasherScanDevices(showToast, onDone, silent) {
+    if (!state.access.allowed || state.mock) return;
     if (state.flasher.scanning) { if (onDone) onDone(); return; }
     if (silent && flasherIsJobActive()) { if (onDone) onDone(); return; }
     if (state.mock) {
@@ -5850,7 +5962,7 @@
       force: !!($('fl-opt-force') && $('fl-opt-force').checked),
       auto_fetch: true
     };
-    if (state.edition === 'luma' && body.mode === 'patch') {
+    if (state.parallelIds.has(devId) && body.mode === 'patch') {
       body.edition = 'luma';
       var chosen = deviceById(devId);
       if (chosen && chosen.edition === 'luma' && state.selected.has(devId)) {
@@ -5885,6 +5997,7 @@
   }
 
   function flasherStartJob(userConfirmed) {
+    if (!state.access.allowed || state.mock) return openRuntimeAccess();
     if (flasherIsJobActive()) return;
     if (state.flasher.sourceMode === 'direct') {
       var resTarget = resolveDirectPrimaryTarget();
@@ -6156,7 +6269,6 @@
     bindSynergyEvents();
     bindFlasherEvents();
     syncArSecretDOM();
-    syncKeyPresetsFromServer();
     if (window.StudioIcons && typeof window.StudioIcons.hydrate === 'function') {
       window.StudioIcons.hydrate(document);
     }
@@ -6172,14 +6284,25 @@
       setStatus('loading', '连接中');
     }
 
-    checkRuntimeAccess().finally(function () { bootData(); });
+    $('prompt-access').onclick = openRuntimeAccess;
+    $('runtime-access-btn').onclick = openRuntimeAccess;
+    $('runtime-access-btn').hidden = state.mock;
+    bootData();
+    if (state.mock) {
+      state.access.allowed = true;
+      document.querySelector('.topbar-link').href = location.protocol === 'file:' ? '../../README.md' : '/readme';
+    }
+
     updateSelectionUI();
     var viewParam = '';
     try { viewParam = new URLSearchParams(window.location.search).get('view') || ''; } catch (e) {}
     if (!viewParam && window.location.hash) viewParam = window.location.hash.replace(/^#/, '');
-    if (viewParam === 'flasher' || viewParam === 'synergy' || viewParam === 'catalog') {
-      setView(viewParam);
+    function initialView(allowed) {
+      if (allowed) { syncKeyPresetsFromServer(); loadHistory(); }
+      if (viewParam === 'flasher' || viewParam === 'synergy' || viewParam === 'catalog') setView(viewParam, allowed && !state.mock);
     }
+    if (state.mock) initialView(false);
+    else checkRuntimeAccess().then(initialView);
     if (/(?:^|[?&])desktop=1(?:&|$)/.test(window.location.search)) {
       var pingDesktop = function () { fetch('/api/app/ping', { cache: 'no-store' }).catch(function () {}); };
       pingDesktop();

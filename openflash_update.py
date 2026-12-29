@@ -544,29 +544,61 @@ def _main(argv: list[str] | None = None) -> int:
     return 1
 
 
-if __name__ == "__main__":
-    raise SystemExit(_main())
-
-# ---- Runtime access authorization ----
-def access_file(root: str | None = None) -> str:
+def access_file(root=None):
     return os.path.join(openflash_root(root), "access.json")
 
-def access_state(root: str | None = None) -> dict[str, Any]:
-    return _read_json(access_file(root), {}) or {}
 
-def access_allowed(root: str | None = None) -> bool:
-    item = access_state(root)
-    return bool(item.get("token") and int(item.get("valid_until", 0) or 0) > int(time.time()))
-
-def authorize_access(code: str, platform: str = "windows", root: str | None = None, client_id: str = "local") -> dict[str, Any]:
-    payload = json.dumps({"code": str(code).strip(), "platform": platform, "client_id": client_id}, ensure_ascii=False).encode("utf-8")
-    req = urllib.request.Request(UPDATE_BASE + "/api/v1/access/verify", data=payload,
-        headers={"User-Agent": _UA, "Content-Type": "application/json"}, method="POST")
-    with urllib.request.urlopen(req, timeout=12) as resp:
-        data = json.loads(resp.read(_MAX_MANIFEST_BYTES).decode("utf-8"))
-    if not data.get("ok") or not data.get("token"):
-        raise ValueError(data.get("error", "授权码无效"))
-    if root:
-        set_data_dir(root)
-    _write_json_atomic(access_file(root), data)
+def _access_request(route, body):
+    req = urllib.request.Request(UPDATE_BASE + "/api/v1/access/" + route,
+        data=json.dumps(body).encode(), headers={"User-Agent": _UA, "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            data = json.loads(resp.read(8192))
+    except urllib.error.HTTPError as exc:
+        if exc.code == 403:
+            raise ValueError("授权码不正确、已过期或新授权已关闭") from exc
+        raise ValueError("授权服务暂不可用，请稍后重试") from exc
+    except (OSError, ValueError) as exc:
+        raise ValueError("无法连接授权服务，请联网重试") from exc
+    if not isinstance(data, dict) or data.get("ok") is not True:
+        raise ValueError("无效的授权响应")
     return data
+
+
+def access_status(root=None, platform="windows"):
+    item = _read_json(access_file(root), {})
+    try:
+        if isinstance(item, dict) and item.get("token") and item.get("platform") == platform:
+            data = _access_request("check", {"token":item["token"], "platform":platform,
+                                              "client_id":item.get("client_id", "")})
+        else:
+            data = _request_json(UPDATE_BASE + "/api/v1/access/status", timeout=5)
+            data["authorized"] = False
+        return {"ok": True, "authorized": data.get("authorized") is True,
+                "open": data.get("open") is True, "qq_group": data.get("qq_group") or "546820728",
+                "epoch": data.get("epoch")}
+    except (ValueError, OSError):
+        return {"ok": True, "authorized": False, "qq_group": "546820728",
+                "message": "暂时无法确认授权，请联网重试"}
+
+
+def access_allowed(root=None, platform="windows"):
+    item = _read_json(access_file(root), {})
+    return bool(isinstance(item, dict) and item.get("token") and item.get("platform") == platform
+                and access_status(root, platform)["authorized"])
+
+
+def authorize_access(code, platform="windows", root=None):
+    import secrets
+    if not code.strip() or len(code) > 64:
+        raise ValueError("请输入有效授权码")
+    client_id = secrets.token_hex(16)
+    data = _access_request("verify", {"code":code.strip(), "platform":platform, "client_id":client_id})
+    if not data.get("token") or data.get("client_id") != client_id or data.get("platform") != platform:
+        raise ValueError("授权响应与客户端不匹配")
+    _write_json_atomic(access_file(root), {k:data[k] for k in ("token","epoch","client_id","platform")})
+    return data
+
+
+if __name__ == "__main__":
+    raise SystemExit(_main())

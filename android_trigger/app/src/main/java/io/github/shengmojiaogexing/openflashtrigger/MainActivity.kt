@@ -173,7 +173,7 @@ class MainActivity : AppCompatActivity() {
             iconTint = CyberUi.BG,
             eyebrowColor = CyberUi.GREEN
         ) { openFlashStudio() }
-        flashCard.second.text = "124 机型 · G1/G2/G3 OTG"
+        flashCard.second.text = "G1 / G2 / G3 · USB OTG"
         root.addView(flashCard.first)
 
         // ==================== 主卡 2：SHOOT / 引闪拍摄 ====================
@@ -267,9 +267,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openFlashStudio() {
-        UpdateManager.requireAuthorized(this) {
-            startActivity(Intent(this, FlashStudioActivity::class.java))
-        }
+        startActivity(Intent(this, FlashStudioActivity::class.java))
     }
 
     private fun buildHeroCard(

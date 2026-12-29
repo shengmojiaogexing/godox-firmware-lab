@@ -390,6 +390,7 @@ def _build_feature_summary(device_id: str, kind: str, info: dict) -> dict:
 
 def _device_rows() -> list[dict]:
     sources = fw_fetcher.get_sources()
+    from parallel import TARGETS
     rows = []
     for device_id in _device_ids():
         try:
@@ -416,6 +417,7 @@ def _device_rows() -> list[dict]:
         kind = info.get("kind") or fb.get("kind", "flash")
         row = {
             "id": device_id,
+            "parallel_available": not _FROZEN and device_id in TARGETS,
             "name": info.get("name", device_id),
             "kind": kind,
             "model": info.get("model") or fb.get("model", info.get("name", device_id)),
@@ -805,6 +807,12 @@ def api_generate(payload: dict, builds_dir: str) -> dict:
         raise ApiError("请至少选择一台设备")
     if any(not isinstance(d, str) for d in device_ids):
         raise ApiError("devices 必须是设备 ID 字符串列表")
+    editions = payload.get("editions", {})
+    if not isinstance(editions, dict) or any(k not in device_ids for k in editions):
+        raise ApiError("固件版本必须按已选机型指定")
+    for did, value in editions.items():
+        if _edition(value) == "luma" and not _use_parallel(value, did):
+            raise ApiError(f"{did} 仅支持 OpenFlash")
     do_verify = bool(payload.get("verify", True))
     want_container = bool(payload.get("container", False))
     raw_auto_fetch = payload.get("auto_fetch", True)
@@ -874,7 +882,7 @@ def api_generate(payload: dict, builds_dir: str) -> dict:
                 expected = _stock_profile(info, _sha256(src)).get("sha256")
                 if expected and _sha256(src) != expected:
                     raise ApiError("%s 的原版固件 sha256 不匹配，拒绝打补丁" % device_id)
-                use_luma = _use_parallel(edition, device_id)
+                use_luma = _use_parallel(editions.get(device_id, edition), device_id)
                 extra_files = []
                 verify_results = []
                 warnings = []
@@ -939,7 +947,7 @@ def api_generate(payload: dict, builds_dir: str) -> dict:
         manifest = {
             "id": build_id,
             "studio_version": VERSION,
-            "edition": edition,
+            "edition": ("mixed" if len({f["edition"] for f in files}) > 1 else files[0]["edition"]) if editions else edition,
             "created": created,
             "key": _key_obj(key),
             "ar_security": ar_security,
@@ -1552,6 +1560,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def _dispatch_flasher(self, method: str, path: str, query: dict):
         """统一 G1 / G2 / G3 固件刷写 API 分发。"""
+        # Never cut off progress or cancellation of an in-flight write.
+        monitoring = (method == "GET" and path.startswith("/api/flasher/status/"))
+        cancelling = (method == "POST" and path.startswith("/api/flasher/cancel/"))
+        if not (monitoring or cancelling):
+            _require_runtime_access()
         from flasher.firmware_probe import (
             check_compatibility,
             inspect_firmware,
@@ -1738,7 +1751,6 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if method == "POST" and path == "/api/flasher/start":
-            _require_runtime_access()
             body = self._read_json()
             token = (body.get("token") or "").strip()
             build_id = (body.get("build_id") or "").strip()
@@ -1821,7 +1833,6 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if method == "POST" and path == "/api/flasher/direct-flash":
-            _require_runtime_access()
             # 免导出内存中一键直刷：支持统一配置自动翻译选项 + 防变砖实时硬件核验与人工确认闸门
             from flasher.auto_match import map_unified_options, match_connected_device
 
@@ -2071,10 +2082,13 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/api/sim/"):
             self._dispatch_sim("DELETE", path, query, None)
             return
+        if path.startswith(("/api/ble/", "/api/usbc/")):
+            _require_runtime_access()
         if path.startswith("/api/ble/"):
             self._dispatch_ble("DELETE", path, None)
             return
         if path.startswith("/api/key/presets/"):
+            _require_runtime_access()
             pid = path[len("/api/key/presets/"):].strip()
             self._send_json(api_delete_key_preset(pid, builds_dir))
             return
@@ -2089,6 +2103,8 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/api/sim/"):
             self._dispatch_sim("GET", path, query, None)
             return
+        if path.startswith(("/api/ble/", "/api/usbc/")):
+            _require_runtime_access()
         if path.startswith("/api/ble/"):
             self._dispatch_ble("GET", path, None)
             return
@@ -2101,6 +2117,9 @@ class Handler(BaseHTTPRequestHandler):
 
         if path in ("/readme", "/readme/"):
             self._send_static("readme.html")
+            return
+        if path.startswith("/docs/images/"):
+            self._send_readme_image(path[len("/docs/images/"):])
             return
         if path in ("/", "/index.html"):
             self._send_static("index.html")
@@ -2117,15 +2136,14 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/health":
             self._send_json(api_health())
             return
+        if path == "/api/app/ready.svg":
+            self._send_static("favicon.svg")
+            return
         if path == "/api/access":
             self._send_json(api_runtime_access())
             return
         if path == "/api/update/check":
             self._send_json(api_update_check((query.get("force") or ["0"])[0] in ("1", "true", "True")))
-            return
-        if path == "/api/access/verify":
-            body = self._read_json()
-            self._send_json(api_runtime_authorize(str(body.get("code") or "")))
             return
         if path == "/api/app/ping":
             self.server.touch_client_ping()  # type: ignore[attr-defined]
@@ -2141,6 +2159,7 @@ class Handler(BaseHTTPRequestHandler):
             })
             return
         if path == "/api/key/presets":
+            _require_runtime_access()
             self._send_json(api_list_key_presets(builds_dir))
             return
         if path == "/api/firmware/status":
@@ -2227,6 +2246,7 @@ class Handler(BaseHTTPRequestHandler):
             })
             return
         if path.startswith("/api/x3-usb/download/"):
+            _require_runtime_access()
             import x3_usb_trigger as _x3usb  # noqa: E402
             model = path[len("/api/x3-usb/download/"):].strip().lower()
             spec = _x3usb.SPECS.get(model)
@@ -2240,9 +2260,11 @@ class Handler(BaseHTTPRequestHandler):
             self._send_bytes(data, "application/octet-stream", 200, fname)
             return
         if path == "/api/builds":
+            _require_runtime_access()
             self._send_json({"ok": True, "builds": api_builds(builds_dir)})
             return
         if path.startswith("/api/builds/"):
+            _require_runtime_access()
             rest = path[len("/api/builds/"):]
             if not rest:
                 raise ApiError("缺少 build id", status=404)
@@ -2273,6 +2295,8 @@ class Handler(BaseHTTPRequestHandler):
             body = self._read_json()
             self._dispatch_sim("POST", path, query, body)
             return
+        if path.startswith(("/api/ble/", "/api/usbc/")):
+            _require_runtime_access()
         if path.startswith("/api/ble/"):
             body = self._read_json()
             self._dispatch_ble("POST", path, body)
@@ -2341,9 +2365,12 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(payload)
             return
         if path == "/api/key/presets":
+            _require_runtime_access()
             body = self._read_json()
             self._send_json(api_save_key_preset(body, builds_dir))
             return
+        if path in ("/api/firmware/upload", "/api/firmware/fetch"):
+            _require_runtime_access()
         if path == "/api/firmware/fetch":
             body = self._read_json()
             targets = body.get("devices", "missing")
@@ -2384,6 +2411,15 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"ok": True, "build": build, "fetched": fetched})
             return
         raise ApiError("未知接口: %s" % path, status=404)
+
+    def _send_readme_image(self, relpath: str):
+        root = os.path.realpath(os.path.join(_BUNDLE_ROOT, "docs", "images"))
+        full = os.path.realpath(os.path.join(root, relpath))
+        if (not full.startswith(root + os.sep) or not full.endswith((".png", ".jpg", ".svg"))
+                or not os.path.isfile(full)):
+            raise ApiError("说明图片不存在", status=404)
+        with open(full, "rb") as fh:
+            self._send_bytes(fh.read(), mimetypes_guess(full)[0])
 
     def _send_static(self, relpath: str, optional: bool = False):
         relpath = relpath.lstrip("/")
@@ -2613,26 +2649,21 @@ def main(argv=None) -> int:
 def api_runtime_access() -> dict:
     if ofs_updater is None:
         return {"ok": False, "authorized": False, "message": "授权模块不可用"}
-    return {"ok": True, "authorized": bool(ofs_updater.access_allowed(REPO)), "qq_group": "546820728", "update_base": ofs_updater.UPDATE_BASE}
+    return ofs_updater.access_status(REPO)
 
 def api_runtime_authorize(code: str) -> dict:
     if ofs_updater is None:
         raise ApiError("授权模块不可用", status=503)
     try:
-        result = ofs_updater.authorize_access(code, "windows", REPO, os.environ.get("OPENFLASH_CLIENT_ID", "desktop"))
+        result = ofs_updater.authorize_access(code, "windows", REPO)
     except Exception as exc:
         raise ApiError(str(exc), status=403) from exc
-    return {"ok": True, "authorized": True, "valid_until": result.get("valid_until", 0)}
+    return {"ok": True, "authorized": True, "epoch": result["epoch"]}
 
 
 def _require_runtime_access() -> None:
-    """Protect firmware generation and flashing at the local API boundary.
-
-    The browser guard is only a convenience. This server-side check keeps a
-    direct HTTP caller from bypassing the QQ-group authorization requirement.
-    """
     if ofs_updater is None or not ofs_updater.access_allowed(REPO):
-        raise ApiError("软件尚未授权，请加入 QQ 群 546820728 获取本轮授权码", status=403)
+        raise ApiError("请先联网验证本轮 QQ 群授权码", status=403, access_required=True)
 
 
 if __name__ == "__main__":

@@ -292,7 +292,7 @@ def access_status_json(data_dir: str) -> str:
     try:
         u = _update_module()
         if data_dir: u.set_data_dir(data_dir)
-        return json.dumps({"ok": True, "authorized": bool(u.access_allowed(data_dir)), "qq_group": "546820728"}, ensure_ascii=False)
+        return json.dumps(u.access_status(data_dir, "android"), ensure_ascii=False)
     except Exception as exc:
         return json.dumps({"ok": False, "authorized": False, "error": str(exc)}, ensure_ascii=False)
 
@@ -300,7 +300,7 @@ def access_verify_json(data_dir: str, code: str) -> str:
     try:
         u = _update_module()
         if data_dir: u.set_data_dir(data_dir)
-        result = u.authorize_access(code, "android", data_dir, "android")
-        return json.dumps({"ok": True, "authorized": True, "valid_until": result.get("valid_until", 0)}, ensure_ascii=False)
+        result = u.authorize_access(code, "android", data_dir)
+        return json.dumps({"ok": True, "authorized": True, "epoch": result["epoch"]}, ensure_ascii=False)
     except Exception as exc:
         return json.dumps({"ok": False, "authorized": False, "error": str(exc)}, ensure_ascii=False)

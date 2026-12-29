@@ -43,12 +43,6 @@ for path in (STUDIO, KEYPATCH):
 
 import server as studio_server  # noqa: E402
 
-# 回归测试代表已经通过 QQ 群授权的桌面用户。授权轮换与 HTTP 403 闸门在
-# openflash_server.test_access 中单独覆盖，避免旧的生成/刷写用例被运行策略改变。
-_TEST_ACCESS_PATCH = patch.object(studio_server, "_require_runtime_access", lambda: None)
-_TEST_ACCESS_PATCH.start()
-
-
 def request(port, path, method="GET", data=None, headers=None, timeout=60):
     """返回 (status, body_bytes, headers)。"""
     url = "http://127.0.0.1:%d%s" % (port, path)
@@ -326,6 +320,9 @@ class ExportValidationTest(unittest.TestCase):
 class StudioApiTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        access = patch.object(studio_server.ofs_updater, "access_allowed", return_value=True)
+        access.start()
+        cls.addClassCleanup(access.stop)
         cls.builds_dir = tempfile.mkdtemp(prefix="studio-test-builds-")
         cls.httpd = studio_server.make_server("127.0.0.1", 0, cls.builds_dir)
         cls.port = cls.httpd.server_address[1]
@@ -1124,6 +1121,19 @@ class StudioApiTest(unittest.TestCase):
         self.assertIn("app.js", text)
         status, raw, _ = request(self.port, "/favicon.svg")
         self.assertIn(status, (200, 204))
+
+    def test_bundled_readme_images(self):
+        import re
+        md = (Path(REPO) / "README.md").read_text(encoding="utf-8")
+        images = set(re.findall(r'docs/images/[\w./-]+\.(?:png|jpg|svg)', md))
+        self.assertTrue(images)
+        for name in images:
+            with self.subTest(name=name):
+                status, raw, headers = request(self.port, "/" + name)
+                self.assertEqual(status, 200)
+                self.assertTrue(headers["Content-Type"].startswith("image/"))
+                self.assertEqual(raw, (Path(REPO) / name).read_bytes())
+        self.assertEqual(request(self.port, "/docs/images/missing.png")[0], 404)
 
     def test_path_traversal_blocked(self):
         status, _, _ = request(self.port, "/static/..%2fserver.py")

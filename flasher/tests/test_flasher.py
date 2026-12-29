@@ -59,11 +59,6 @@ from flasher.usb_transport import (  # noqa: E402
     TransportError,
 )
 
-import studio.server as _studio_server  # noqa: E402
-_TEST_ACCESS_PATCH = patch.object(_studio_server, "_require_runtime_access", lambda: None)
-_TEST_ACCESS_PATCH.start()
-
-
 # =========================================================================== #
 # 1. 硬件级 Mock Bootloader 仿真器（逐字节验证协议帧）
 # =========================================================================== #
@@ -866,6 +861,9 @@ class TestCliAndStudioApi(unittest.TestCase):
         import studio.server as studio_server
 
         with tempfile.TemporaryDirectory() as td:
+            authorization = patch.object(studio_server.ofs_updater, "access_allowed", return_value=True)
+            authorization.start()
+            self.addCleanup(authorization.stop)
             srv = studio_server.make_server("127.0.0.1", 0, builds_dir=td)
             port = srv.server_address[1]
             th = threading.Thread(target=srv.serve_forever, daemon=True)
@@ -1197,6 +1195,9 @@ class TestCliAndStudioApi(unittest.TestCase):
         import server as studio_server  # type: ignore
 
         with tempfile.TemporaryDirectory() as td:
+            authorization = patch.object(studio_server.ofs_updater, "access_allowed", return_value=True)
+            authorization.start()
+            self.addCleanup(authorization.stop)
             srv = studio_server.make_server("127.0.0.1", 0, td)
             port = srv.server_address[1]
             th = threading.Thread(target=srv.serve_forever, daemon=True)

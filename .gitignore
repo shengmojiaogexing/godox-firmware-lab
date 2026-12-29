@@ -132,3 +132,20 @@ devices/*/scratch/
 
 # ---------- 本地临时工作目录 ----------
 work/
+
+# 本机运行授权、签名、构建输出及旧版双击入口（不随公开源码分发）
+/openflash/access.json*
+/build_artifacts/
+/.venv/
+*.keystore
+*.jks
+*.pfx
+*.p12
+/flasher/drivers/g1_libusb/*.cat
+/flasher/drivers/g1_libusb/*.inf
+/flasher/drivers/g1_libusb/*/*.sys
+/启动神牛密钥工坊.bat
+/启动神牛密钥工坊.command
+/godox_flash.bat
+/scripts/start_studio.bat
+/scripts/start_studio.sh

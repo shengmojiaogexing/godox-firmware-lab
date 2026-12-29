@@ -495,33 +495,73 @@ def admin_page() -> FileResponse:
         raise HTTPException(status_code=404, detail="admin page missing")
     return FileResponse(p, media_type="text/html; charset=utf-8", headers={"Cache-Control": "no-store"})
 
+
+def _access_response(data) -> JSONResponse:
+    return JSONResponse(data, headers={"Cache-Control": "no-store"})
+
+
 @app.get("/openflash/api/v1/access/status")
 def access_status() -> JSONResponse:
-    return JSONResponse({"ok": True, **store.access_snapshot()}, headers={"Cache-Control": "no-store"})
+    return _access_response({"ok": True, **store.access_snapshot()})
+
+
+async def _access_body(request: Request):
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    if not isinstance(body, dict):
+        raise HTTPException(400, "请提交 JSON 对象")
+    return body
+
+
+def _access_client(body):
+    platform, client = body.get("platform"), body.get("client_id")
+    if platform not in ("windows", "android") or not isinstance(client, str) or not 1 <= len(client) <= 128:
+        raise HTTPException(400, "客户端信息有误")
+    return platform, client
+
 
 @app.post("/openflash/api/v1/access/verify")
 async def access_verify(request: Request) -> JSONResponse:
+    body = await _access_body(request)
+    client = _access_client(body)
     try:
-        body = await request.json()
-        result = store.access_verify_code(str(body.get("code") or ""), str(body.get("platform") or "unknown"), str(body.get("client_id") or ""))
+        result = store.access_verify_code(str(body.get("code") or ""), *client)
     except ValueError as exc:
-        raise HTTPException(status_code=403, detail=str(exc))
-    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+        raise HTTPException(403, str(exc)) from exc
+    return _access_response(result)
+
+
+@app.post("/openflash/api/v1/access/check")
+async def check_access(request: Request) -> JSONResponse:
+    body = await _access_body(request)
+    return _access_response(store.access_check(str(body.get("token") or ""), *_access_client(body)))
+
 
 @app.get("/openflash/api/admin/access")
 def admin_access(user: dict[str, Any] = Depends(require_admin)) -> JSONResponse:
-    return JSONResponse({"ok": True, **store.access_snapshot()})
+    return access_status()
+
 
 @app.post("/openflash/api/admin/access/rotate")
 async def admin_access_rotate(request: Request, user: dict[str, Any] = Depends(require_admin)) -> JSONResponse:
-    body = await request.json()
-    return JSONResponse({"ok": True, **store.access_rotate(bool(body.get("open", True)), user["username"], user["role"], str(body.get("qq_group") or "546820728"))})
+    body = await _access_body(request)
+    if type(body.get("open", True)) is not bool:
+        raise HTTPException(400, "开放状态必须是布尔值")
+    try:
+        result = store.access_rotate(body.get("open", True), user["username"], user["role"],
+                                     str(body.get("qq_group") or "").strip())
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return _access_response({"ok": True, **result})
+
 
 @app.post("/openflash/api/admin/access/open")
 def admin_access_open(user: dict[str, Any] = Depends(require_admin)) -> JSONResponse:
-    # 每次重新开放都必须轮换授权码，避免旧码跨开放周期继续使用。
-    return JSONResponse({"ok": True, **store.access_rotate(True, user["username"], user["role"])})
+    return _access_response({"ok": True, **store.access_set_open(True, user["username"], user["role"])})
+
 
 @app.post("/openflash/api/admin/access/close")
 def admin_access_close(user: dict[str, Any] = Depends(require_admin)) -> JSONResponse:
-    return JSONResponse({"ok": True, **store.access_set_open(False, user["username"], user["role"])})
+    return _access_response({"ok": True, **store.access_set_open(False, user["username"], user["role"])})

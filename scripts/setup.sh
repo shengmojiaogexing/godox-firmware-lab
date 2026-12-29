@@ -69,4 +69,4 @@ fi
 # ------------------------------------------------------------
 step "完成。Python: $PY"
 step "运行密钥工坊: $PY studio/server.py --port 18780 --open"
-step "或直接双击仓库根目录的 启动神牛密钥工坊.command"
+step "桌面应用自行打包: $PY scripts/build_flasher_exe.py"
