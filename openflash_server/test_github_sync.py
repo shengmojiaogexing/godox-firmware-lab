@@ -84,6 +84,12 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(store.current_content()["commit_sha"], BASE)
         self.notice.assert_called_once()
 
+    def test_forced_sync_never_reuses_a_release_version(self):
+        self.assertEqual(sync.sync_once()["status"], "published")
+        first = store.current_content()["version"]
+        self.assertEqual(sync.sync_once(force=True)["status"], "published")
+        self.assertNotEqual(store.current_content()["version"], first)
+
     def test_initial_release_and_missing_history(self):
         store.set_github_state(github_last_version="missing")
         self.assertEqual(sync.sync_once()["status"], "published")

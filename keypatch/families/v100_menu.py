@@ -32,9 +32,11 @@ TRANSITION = {
     "v100o": (0x0801C3C8, 0x0809EB40, 0x08030BE8, 0x0803A040),
     # The compact panels also displace two MOVs. Their Settings root is
     # the pointer at UI + 0x50, not the one at +0x48 on the larger panel.
+    "v1mids": (0x0801D2D4, None, 0x0803214C, 0x0803B5A8),
     "v480s": (0x0801D620, None, 0x08032474, 0x0803B8D0),
     "v480c": (0x0801D5BC, None, 0x080324B8, 0x0803B914),
     "v480n": (0x0801C73C, None, 0x080319F4, 0x0803AE50),
+    "v1midf": (0x0801D108, None, 0x08031FA8, 0x0803B404),
     "v480f": (0x0801D3F8, None, 0x08032270, 0x0803B6CC),
     "v480o": (0x0801C888, None, 0x080316A4, 0x0803AB00),
     "v1midn": (0x0801C40C, None, 0x080316E8, 0x0803AB44),

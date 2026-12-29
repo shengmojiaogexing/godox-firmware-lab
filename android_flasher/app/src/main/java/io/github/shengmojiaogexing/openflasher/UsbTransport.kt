@@ -189,7 +189,7 @@ class AndroidHidTransport(
         val outEp = epOut
         if (outEp != null) {
             val sent = conn.bulkTransfer(outEp, payload64, payload64.size, 3000)
-            if (sent < 0) {
+            if (sent != payload64.size) {
                 throw TransportError("USB HID 写入失败 (bulkTransfer rc=$sent)，请检查 OTG 连接")
             }
         } else {
@@ -203,7 +203,7 @@ class AndroidHidTransport(
                 payload64.size,
                 3000
             )
-            if (rc < 0) {
+            if (rc != payload64.size) {
                 throw TransportError("USB HID SET_REPORT 失败 (rc=$rc)")
             }
         }
@@ -302,7 +302,7 @@ class AndroidDfuTransport(
             data.size,
             timeoutMs
         )
-        if (rc < 0) {
+        if (rc != data.size) {
             throw TransportError("DFU controlOut 失败 (req=0x${bRequest.toString(16)}, wVal=$wValue, rc=$rc)")
         }
         return rc

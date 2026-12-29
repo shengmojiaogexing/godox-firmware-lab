@@ -194,6 +194,30 @@ def active_content_dir(root: str | None = None) -> str:
     return d if os.path.isdir(os.path.join(d, "keypatch")) else ""
 
 
+def checkout_supersedes_pack(root: str) -> bool:
+    """Prefer newer checked-out source over its own older automatic snapshot.
+
+    Explicit/manual packs, packaged clients and unknown histories keep normal
+    priority. Never delete or rewrite the installed pointer.
+    """
+    if getattr(sys, "frozen", False) or not (Path(root) / ".git").exists():
+        return False
+    ptr = current_pointer(root)
+    commit = ptr.get("commit")
+    if not isinstance(commit, str) or len(commit) != 40 or any(c not in "0123456789abcdef" for c in commit):
+        return False
+    if not str(ptr.get("version", "")).endswith("-" + commit[:7]):
+        return False
+    import subprocess
+    try:
+        return subprocess.run(
+            ["git", "merge-base", "--is-ancestor", commit, "HEAD^"], cwd=root,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3,
+        ).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
 def activate_content(root: str | None = None) -> str:
     """把已安装内容包的 keypatch 目录放到 sys.path 最前，必须在 import keypatch 之前调用。"""
     if root:
@@ -273,7 +297,12 @@ def check_updates(platform: str, core_version: str, channel: str = CHANNEL, time
     cur_content = active_content_version(root)
     content = manifest.get("content") or None
     content_update = None
-    if content and str(content.get("version") or "") and str(content.get("version")) != cur_content:
+    if content and cur_content and content.get("version") == cur_content and active_content_dir(root):
+        old_sha = current_pointer(root).get("sha256")
+        if old_sha and content.get("sha256") and old_sha != content["sha256"]:
+            return {"ok": False, "error": "同一版本的内容包摘要发生变化，请等待新的版本号",
+                    "platform": platform, "core_version": core_version, "current_content": cur_content}
+    if content and str(content.get("version") or "") and (str(content.get("version")) != cur_content or not active_content_dir(root)):
         content_update = {
             "version": content.get("version"),
             "notes": content.get("notes", ""),
@@ -347,6 +376,8 @@ def install_content_pack(manifest: dict[str, Any], platform: str, core_version: 
     os.makedirs(base, exist_ok=True)
     current = current_pointer(root)
     if current.get("version") == version and active_content_dir(root):
+        if current.get("sha256") and current["sha256"] != sha:
+            raise ValueError("同一版本的内容包摘要发生变化，保留原安装")
         return {"version": version, "changed": False, "activated": False}
     packs_dir = os.path.join(openflash_root(root), "tmp")
     os.makedirs(packs_dir, exist_ok=True)

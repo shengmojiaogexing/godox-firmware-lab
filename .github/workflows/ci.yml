@@ -32,7 +32,9 @@ jobs:
           node --check studio/static/openflash-update.js
 
       - name: Update center manual release retention
-        run: python openflash_server/test_github_sync.py -v
+        run: |
+          python openflash_server/test_github_sync.py -v
+          python -m unittest openflash_server.test_release_store studio.tests.test_update_cli -v
 
       - name: Device registry
         run: python keypatch/keypatch.py list

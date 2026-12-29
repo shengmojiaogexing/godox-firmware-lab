@@ -421,25 +421,29 @@ def build_content_pack(tree_dir: Path, *, version: str, notes: str = "", commit:
     sig = sign_bytes(pack_bytes)
     filename = f"openflash-content-{version}.zip"
     dest = DATA_ROOT / "content" / "packs" / filename
-    tmp = DATA_ROOT / "tmp" / (filename + ".tmp")
-    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("openflash-pack.json", pack_bytes)
-        zf.writestr("openflash-pack.sig", sig)
-        for rel, data in files.items():
-            zf.writestr(rel, data)
-    os.replace(tmp, dest)
-    zip_sha = sha256_file(dest)
-    size = dest.stat().st_size
-    with db() as con:
-        con.execute(
-            """INSERT INTO content_releases(version,filename,sha256,size,min_core_json,commit_sha,notes,status,published_at,created_by,created_by_role,pack_sha256)
-               VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
-               ON CONFLICT(version) DO UPDATE SET filename=excluded.filename,sha256=excluded.sha256,size=excluded.size,
-                 min_core_json=excluded.min_core_json,commit_sha=excluded.commit_sha,notes=excluded.notes,published_at=excluded.published_at,
-                 pack_sha256=excluded.pack_sha256""",
-            (version, filename, zip_sha, size, json.dumps(min_core, ensure_ascii=False), commit or "", notes or "", "ready",
-             now_iso(), "", "", sha256_bytes(pack_bytes)),
-        )
+    # A release URL identifies immutable bytes, even while it is still a draft.
+    with tempfile.TemporaryDirectory(dir=DATA_ROOT / "tmp") as staging:
+        tmp = Path(staging) / filename
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("openflash-pack.json", pack_bytes)
+            zf.writestr("openflash-pack.sig", sig)
+            for rel, data in files.items():
+                zf.writestr(rel, data)
+        zip_sha = sha256_file(tmp)
+        size = tmp.stat().st_size
+        with db() as con:
+            con.execute("BEGIN IMMEDIATE")
+            if dest.exists() or con.execute(
+                "SELECT 1 FROM content_releases WHERE version=?", (version,)
+            ).fetchone():
+                raise ValueError("内容包版本已存在，请使用新版本号")
+            con.execute(
+                """INSERT INTO content_releases(version,filename,sha256,size,min_core_json,commit_sha,notes,status,published_at,created_by,created_by_role,pack_sha256)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (version, filename, zip_sha, size, json.dumps(min_core, ensure_ascii=False), commit or "", notes or "", "ready",
+                 now_iso(), "", "", sha256_bytes(pack_bytes)),
+            )
+            os.replace(tmp, dest)
     return {"version": version, "filename": filename, "sha256": zip_sha, "size": size,
             "min_core": min_core, "commit": commit or "", "notes": notes or "",
             "pack_sha256": sha256_bytes(pack_bytes)}

@@ -99,6 +99,19 @@ class ExportValidationTest(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
+    def test_identify_import_never_overwrites_another_cached_revision(self):
+        src = Path(self.info["image"])
+        stock = src.read_bytes()
+        other = b"other" * 12
+        self.info.update(sha256=studio_server._sha256(stock), alternate_sha256=studio_server._sha256(other))
+        self.assertTrue(studio_server.api_upload("test", stock, keep_existing=True)["ok"])
+        with self.assertRaises(studio_server.ApiError) as conflict:
+            studio_server.api_upload("test", other, keep_existing=True)
+        self.assertEqual(conflict.exception.status, 409)
+        self.assertEqual(src.read_bytes(), stock)
+        with self.assertRaises(studio_server.ApiError):
+            studio_server.api_upload("test", b"unknown", keep_existing=True)
+
     def test_invalid_options_never_retry_with_defaults(self):
         calls = []
 

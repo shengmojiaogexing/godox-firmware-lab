@@ -54,12 +54,17 @@ if KEYPATCH_DIR not in sys.path:
 # 固件内容包：在导入 keypatch 之前启用已安装的内容包（优先于内置版本）
 try:
     import openflash_update as ofs_updater  # noqa: E402
-    ofs_updater.activate_content(REPO)
+    if not os.environ.get("OPENFLASH_ACTIVE_CONTENT") and ofs_updater.checkout_supersedes_pack(REPO):
+        print("[studio] 已安装的自动内容包早于当前源码，本次使用工作树规则。", file=sys.stderr)
+    else:
+        ofs_updater.activate_content(REPO)
 except Exception:  # noqa: BLE001
     ofs_updater = None
 
 import antireplay  # noqa: E402  (keypatch/antireplay.py)
 import common  # noqa: E402  (keypatch/common.py)
+# Older installed content predates multiple stock revisions.
+_stock_profile = getattr(common, "stock_profile", lambda info, digest: info)
 import devices as dev_registry  # noqa: E402  (keypatch/devices/__init__.py)
 import fw_fetcher  # noqa: E402  (studio/fw_fetcher.py)
 
@@ -398,6 +403,7 @@ def _device_rows() -> list[dict]:
         image = info.get("image", "")
         abs_path = _resolve(image)
         present, size, actual = _cached_file_sha256(abs_path)
+        info = _stock_profile(info, actual or info.get("alternate_sha256"))
         expected = info.get("sha256")
         matches = bool(present and expected and actual == expected)
         src_entry = sources.get(device_id) or {}
@@ -419,7 +425,9 @@ def _device_rows() -> list[dict]:
             "base": ("0x%08X" % base) if isinstance(base, int) else str(base or ""),
             "out_name": info.get("out_name", "%s_key{key:04X}.bin" % device_id),
             "out_size": info.get("out_size"),
+            "stock_version": src_entry.get("version") or ("V1.07" if device_id == "ad100proii" else ""),
             "original_sha256": expected,
+            "stock_digests": list(dict.fromkeys(filter(None, [mod.DEVICE.get("sha256"), mod.DEVICE.get("alternate_sha256")]))),
             "firmware": {
                 "present": present,
                 "path": _rel(abs_path),
@@ -701,7 +709,7 @@ def _build_zip(build_dir: str, build_id: str) -> str:
 
 def _apply_patch(mod, src: bytes, key: int, options: dict | None, ar_secret: str):
     """批量导出与内存直刷共用同一次选项校验，不以默认值重试失败的构建。"""
-    info = mod.DEVICE
+    info = _stock_profile(mod.DEVICE, _sha256(src))
     try:
         norm = common.normalize_options(info, options)
         with antireplay.ar_secret_context(ar_secret):
@@ -820,7 +828,7 @@ def api_generate(payload: dict, builds_dir: str) -> dict:
                 info = dict(getattr(mod, "DEVICE", {}) or {})
                 src_path = _resolve(info.get("image", ""))
                 src = common.read_file(src_path)
-                expected = info.get("sha256")
+                expected = _stock_profile(info, _sha256(src)).get("sha256")
                 if expected and _sha256(src) != expected:
                     raise ApiError("%s 的原版固件 sha256 不匹配，拒绝打补丁" % device_id)
                 patched, patch_log, norm_opts = _apply_patch(
@@ -967,7 +975,7 @@ def api_build_file(builds_dir: str, build_id: str, filename: str) -> tuple[str, 
 # --------------------------------------------------------------------------- #
 # 固件上传
 # --------------------------------------------------------------------------- #
-def api_upload(device_id: str, body: bytes, filename: str = "") -> dict:
+def api_upload(device_id: str, body: bytes, filename: str = "", *, keep_existing: bool = False) -> dict:
     if not device_id:
         raise ApiError("缺少 device 参数")
     if not body:
@@ -981,8 +989,8 @@ def api_upload(device_id: str, body: bytes, filename: str = "") -> dict:
     if mod is None:
         raise ApiError("未知设备: %s" % device_id)
     info = dict(getattr(mod, "DEVICE", {}) or {})
-    expected = info.get("sha256")
     actual = _sha256(body)
+    expected = _stock_profile(info, actual).get("sha256")
     if expected and actual != expected:
         raise ApiError("固件 sha256 与原版不匹配，已拒绝保存",
                        expected=expected, actual=actual, status=400)
@@ -990,7 +998,12 @@ def api_upload(device_id: str, body: bytes, filename: str = "") -> dict:
     if not dst:
         raise ApiError("设备模块未声明 image 路径")
     try:
-        fw_fetcher.atomic_write_firmware(dst, body, expected or actual)
+        with fw_fetcher._get_device_lock(device_id):
+            if keep_existing and os.path.exists(dst):
+                if _sha256(common.read_file(dst)) != actual:
+                    raise ApiError("该机型已有另一份缓存，已保留原文件。", status=409)
+            else:
+                fw_fetcher.atomic_write_firmware(dst, body, expected or actual)
     except OSError as exc:
         raise ApiError("写入固件失败: %s" % exc, status=500)
     return {
@@ -1346,8 +1359,11 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             raise ApiError("Content-Length 非法")
+        if length < 0:
+            raise ApiError("Content-Length 非法")
         if length > MAX_BODY:
             raise ApiError("请求体过大", status=413)
+        self._body_read = True
         return self.rfile.read(length) if length else b""
 
     def _read_json(self) -> dict:
@@ -1376,7 +1392,7 @@ class Handler(BaseHTTPRequestHandler):
             self._route_get()
         except ApiError as exc:
             self._send_error_json(exc)
-        except (BrokenPipeError, ConnectionResetError):
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             pass
         except Exception as exc:  # noqa: BLE001
             traceback.print_exc()
@@ -1388,8 +1404,20 @@ class Handler(BaseHTTPRequestHandler):
             self._enforce_local_security(is_mutation=True)
             self._route_post()
         except ApiError as exc:
+            # Finish small rejected requests before closing the socket. On Windows
+            # unread request bytes can reset the connection before a 403 arrives.
+            if exc.status == 403 and not getattr(self, "_body_read", False):
+                length = self.headers.get("Content-Length", "")
+                if length.isascii() and length.isdigit() and len(length) <= 5 and 0 < int(length) <= 8192:
+                    self.connection.settimeout(0.25)
+                    try:
+                        self.rfile.read(int(length))
+                    except OSError:
+                        pass
+                    finally:
+                        self.connection.settimeout(None)
             self._send_error_json(exc)
-        except (BrokenPipeError, ConnectionResetError):
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             pass
         except Exception as exc:  # noqa: BLE001
             traceback.print_exc()
@@ -1402,7 +1430,7 @@ class Handler(BaseHTTPRequestHandler):
             self._route_delete()
         except ApiError as exc:
             self._send_error_json(exc)
-        except (BrokenPipeError, ConnectionResetError):
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             pass
         except Exception as exc:  # noqa: BLE001
             traceback.print_exc()
@@ -1831,7 +1859,7 @@ class Handler(BaseHTTPRequestHandler):
                 dev_opts = {**(dev_opts or {}), **explicit_opts}
             src_path = _resolve(info.get("image", ""))
             src = common.read_file(src_path)
-            expected = info.get("sha256")
+            expected = _stock_profile(info, _sha256(src)).get("sha256")
             if expected and _sha256(src) != expected:
                 raise ApiError(f"{device_id} 原版固件 SHA-256 不匹配，已中止刷写")
 
@@ -2054,7 +2082,7 @@ class Handler(BaseHTTPRequestHandler):
                 REPO, "android_trigger", "out", "GodoxX3FloatingTrigger-debug.apk"
             )
             gradle_path = os.path.join(REPO, "android_trigger", "app", "build.gradle.kts")
-            app_version = "3.0.0"
+            app_version = getattr(ofs_updater, "CORE_VERSION_ANDROID", "4.4.0")
             if os.path.isfile(gradle_path):
                 try:
                     with open(gradle_path, "r", encoding="utf-8") as _gfh:
@@ -2267,7 +2295,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/firmware/upload":
             body = self._read_body()
             filename = self.headers.get("X-Filename", "")
-            res = api_upload(dev, body, filename)
+            res = api_upload(dev, body, filename, keep_existing=query.get("keep_existing") == ["1"])
             self._clear_sim_cache()
             self._send_json(res)
             return

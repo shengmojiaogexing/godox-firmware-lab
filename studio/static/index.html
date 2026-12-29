@@ -147,6 +147,11 @@
               <span class="pill" id="selected-badge">已选 0 台</span>
             </div>
             <div class="panel-actions">
+              <button class="btn btn-soft btn-sm" id="btn-identify-stock" type="button">
+                <span data-ico="upload" data-size="14"></span>识别原厂固件
+              </button>
+              <button class="btn btn-ghost btn-sm" id="btn-rehearse" type="button">多灯练习</button>
+              <button class="btn btn-ghost btn-sm" id="btn-device-kits" type="button">常用组合</button>
               <button class="btn btn-ghost btn-sm" id="btn-select-all" type="button">
                 <span data-ico="checkCircle" data-size="14"></span>
                 <span>全选就绪</span>
@@ -174,6 +179,7 @@
               <button type="button" class="filter-pill" data-filter="v1">V1·V100</button>
               <button type="button" class="filter-pill" data-filter="v860">V860</button>
               <button type="button" class="filter-pill" data-filter="tt">TT·V350</button>
+              <button type="button" class="filter-pill" data-filter="selected">已选</button>
               <button type="button" class="filter-pill filter-pill-ready" data-filter="ready">就绪</button>
             </div>
             <div class="device-filter-tools">
@@ -737,15 +743,15 @@
     <!-- ==================== 工作区 3：协同中控（App + X3 固件 + 蓝牙/Type-C 联调） ==================== -->
     <section id="view-synergy" class="studio-view" aria-label="协同中控" hidden>
       <div class="synergy-grid-top">
-        <!-- 左卡：Android 手机端 v3.0.0 -->
+        <!-- 左卡：Android 手机端 v4.4.0 -->
         <section class="hub-card" id="synergy-apk-card">
           <div class="hub-head">
             <div class="hub-title">
               <span class="hub-ico" data-ico="smartphone" data-size="17"></span>
               <h2>Android 协同 App</h2>
-              <span class="pill mono" id="syn-apk-ver">v3.0.0</span>
+              <span class="pill mono" id="syn-apk-ver">v4.4.0</span>
             </div>
-            <a class="btn btn-primary btn-sm" id="syn-apk-dl" href="/api/android-trigger/apk" download="GodoxX3FloatingTrigger-v3.0.0.apk" style="text-decoration:none;">
+            <a class="btn btn-primary btn-sm" id="syn-apk-dl" href="/api/android-trigger/apk" download="GodoxX3FloatingTrigger-v4.4.0.apk" style="text-decoration:none;">
               <span data-ico="download" data-size="14"></span>
               <span>下载 APK</span>
             </a>

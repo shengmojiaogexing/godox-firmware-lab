@@ -39,10 +39,28 @@ android {
     }
 }
 
+val firmwarePython = providers.gradleProperty("buildPython")
+    .orElse(providers.environmentVariable("PYTHON"))
+    .orElse(if (System.getProperty("os.name").startsWith("Windows")) "C:/Program Files/Python312/python.exe" else "python3.12")
+val generatedPython = layout.buildDirectory.dir("generated/firmwarePython")
+val prepareFirmwarePython by tasks.registering(Exec::class) {
+    val repo = rootDir.parentFile
+    workingDir(repo)
+    inputs.files(fileTree(repo.resolve("keypatch")) { include("*.py", "devices/**/*.py", "families/**/*.py") },
+        fileTree(repo.resolve("flasher")) { include("*.py") },
+        repo.resolve("studio/official_sources.json"), repo.resolve("scripts/sync_android_python.py"),
+        repo.resolve("openflash_update.py"), file("src/main/python/mobile_studio_api.py"))
+    outputs.dir(generatedPython)
+    commandLine(firmwarePython.get(), "scripts/sync_android_python.py", "--gradle")
+}
+tasks.matching { it.name.startsWith("merge") && it.name.endsWith("PythonSources") }
+    .configureEach { dependsOn(prepareFirmwarePython) }
+
 chaquopy {
+    sourceSets.getByName("main").setSrcDirs(listOf(generatedPython.get().asFile))
     defaultConfig {
         version = "3.12"
-        buildPython("C:/Program Files/Python312/python.exe")
+        buildPython(firmwarePython.get())
     }
 }
 

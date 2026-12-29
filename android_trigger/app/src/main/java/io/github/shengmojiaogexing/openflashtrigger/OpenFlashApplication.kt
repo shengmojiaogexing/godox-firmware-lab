@@ -14,7 +14,7 @@ class OpenFlashApplication : Application() {
         try {
             if (!Python.isStarted()) Python.start(AndroidPlatform(this))
             val py = Python.getInstance()
-            py.getModule("mobile_studio_api").callAttr("update_bootstrap_json", filesDir.absolutePath)
+            py.getModule("openflash_update").callAttr("activate_content", filesDir.absolutePath)
         } catch (_: Throwable) {
             // 更新中心不可用时不影响应用正常启动
         }

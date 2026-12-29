@@ -121,6 +121,15 @@ def random_key() -> int:
             continue
 
 
+def stock_profile(info: dict, digest: str | None) -> dict:
+    """Select only a registered revision. Unknown inputs retain the strict primary check."""
+    if not digest or digest != info.get("alternate_sha256"):
+        return info
+    options = [dict(opt, default=False, desc="新版 V1.14 保留原厂热靴，请勿开启此项。")
+               if opt["id"] == "native_ttl" else opt for opt in info.get("options", [])]
+    return dict(info, sha256=digest, options=options)
+
+
 def sha256_hex(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 

@@ -138,6 +138,25 @@ class SimApiFullTest(unittest.TestCase):
         shutil.rmtree(cls.builds_dir, ignore_errors=True)
 
     # ------------------------------------------------------------ 1. catalog
+    def test_isolated_multi_light_rehearsal(self):
+        def node(model, ch=1, ident=5, power="1/16"):
+            return dict(device_id=model, channel=ch, rf_id=ident, power=power)
+        before = http_req(self.port, "/api/sim/studio")[1]
+        spec = {"trigger": node("x3pros"), "lamps": [
+            node("v1mids"), node("v1midf", ch=2), node("ad100proii", ident=6),
+            node("v1midn", power="OFF"), node("ad100proii", power="1/8")]}
+        status, result, _, _ = http_req(self.port, "/api/sim/rehearsal", "POST", spec)
+        self.assertEqual(status, 200, result)
+        self.assertEqual([r["fired"] for r in result["results"]], [True, False, False, False, True])
+        self.assertEqual([r["message"] for r in result["results"][1:4]],
+                         ["频道不一致", "无线 ID 不一致", "组已关闭"])
+        after = http_req(self.port, "/api/sim/studio")[1]
+        self.assertEqual(before["nodes"], after["nodes"])
+        self.assertEqual(before["rf_recent"], after["rf_recent"])
+        for bad in ([], [node("x3c")], [node("v1mids", ch=0)], [node("ad100")] * 7):
+            spec["lamps"] = bad
+            self.assertEqual(http_req(self.port, "/api/sim/rehearsal", "POST", spec)[0], 400)
+
     def test_01_catalog_14_devices_and_channels(self):
         st, data, _, _ = http_req(self.port, "/api/sim/catalog")
         self.assertEqual(st, 200)
@@ -1000,8 +1019,8 @@ class SimApiFullTest(unittest.TestCase):
         # 4) /api/firmware/status + /api/ble/* + /api/usbc/* 联调
         st, fws, _, _ = http_req(self.port, "/api/firmware/status")
         self.assertEqual(st, 200)
-        self.assertEqual(fws["total"], 125)
-        self.assertEqual(fws["fetchable"], 122)
+        self.assertEqual(fws["total"], 127)
+        self.assertEqual(fws["fetchable"], 124)
         st, bl, _, _ = http_req(
             self.port, "/api/ble/lights", "POST",
             {"name": "UL60Bi", "brand": "godox_mesh", "group": "A", "position": "key", "dim": 80, "cct": 5600, "flash_mode": True},

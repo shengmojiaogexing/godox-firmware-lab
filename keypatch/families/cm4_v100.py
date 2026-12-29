@@ -114,7 +114,9 @@ NATIVE_TTL_RX_SPECS: dict[str, dict[str, int]] = {
     "v100o":     {"fn": 0x08017184, "sub": 0x08017192, "b9": 0x08017620, "done": 0x080176BC, "rx_s": 0x2000038C, "cur_g": 0x2000054D, "ttl_arr": 0x2000055D, "brand": 0x20000597},
     "v480c":     {"fn": 0x0801711C, "sub": 0x0801712A, "b9": 0x080175E4, "done": 0x08017680, "rx_s": 0x200003A0, "cur_g": 0x200005AF, "ttl_arr": 0x200005BF, "brand": 0x200005F6},
     "v480n":     {"fn": 0x08017268, "sub": 0x08017276, "b9": 0x0801770C, "done": 0x080177A8, "rx_s": 0x20000360, "cur_g": 0x2000056B, "ttl_arr": 0x2000057B, "brand": 0x200005B2},
+    "v1mids":     {"fn": 0x08017748, "sub": 0x08017756, "b9": 0x08017BEC, "done": 0x08017C88, "rx_s": 0x200003A0, "cur_g": 0x200005AD, "ttl_arr": 0x200005BD, "brand": 0x200005F4},
     "v480s":     {"fn": 0x080179A4, "sub": 0x080179B2, "b9": 0x08017E48, "done": 0x08017EE4, "rx_s": 0x200003A0, "cur_g": 0x200005AD, "ttl_arr": 0x200005BD, "brand": 0x200005F4},
+    "v1midf":     {"fn": 0x08017B90, "sub": 0x08017B9E, "b9": 0x08018034, "done": 0x080180D0, "rx_s": 0x20000350, "cur_g": 0x2000055B, "ttl_arr": 0x2000056B, "brand": 0x200005A4},
     "v480f":     {"fn": 0x08017DFC, "sub": 0x08017E0A, "b9": 0x080182A0, "done": 0x0801833C, "rx_s": 0x20000350, "cur_g": 0x2000055B, "ttl_arr": 0x2000056B, "brand": 0x200005A4},
     "v480o":     {"fn": 0x080172EC, "sub": 0x080172FA, "b9": 0x08017790, "done": 0x0801782C, "rx_s": 0x200003A0, "cur_g": 0x200005A5, "ttl_arr": 0x200005B5, "brand": 0x200005EE},
     "v1midn":    {"fn": 0x08016FFC, "sub": 0x0801700A, "b9": 0x080174A0, "done": 0x0801753C, "rx_s": 0x20000360, "cur_g": 0x2000056B, "ttl_arr": 0x2000057B, "brand": 0x200005B2},
@@ -461,7 +463,7 @@ class SpeedlightExtSpec:
     qt_titles_va: int
     qt_callers: tuple[int, ...]
     ph_tile_struct: int
-    ph_set_off: int
+    ph_set_off: int | None  # V1mid S/F settings[1] is TCM, not optical mode.
     opt_mode_ram: int
     # Flash 持久化与恢复出厂设置
     flash_last_off: int
@@ -2570,8 +2572,9 @@ def _build_speedlight_ext(
         a.ldrb_i(0, 4, 0x11)
         a.cbz(0, "ub_opt_ok")
         a.movs_i(1, 0)
-        a.ldr_lit(0, spec.settings_base)
-        a.strb_i(1, 0, ext.ph_set_off)
+        if ext.ph_set_off is not None:
+            a.ldr_lit(0, spec.settings_base)
+            a.strb_i(1, 0, ext.ph_set_off)
         a.ldr_lit(0, ext.opt_mode_ram)
         a.strb_i(1, 0, 0)
         a.label("ub_opt_ok")
@@ -3142,8 +3145,9 @@ def _build_speedlight_ext(
     a.cbz(5, "aoh_ui")
     # 关闭光控开启时强制清空原版光控模式（settings[ph_set_off]=0 & opt_mode_ram=0）
     a.movs_i(1, 0)
-    a.ldr_lit(0, spec.settings_base)
-    a.strb_i(1, 0, ext.ph_set_off)
+    if ext.ph_set_off is not None:
+        a.ldr_lit(0, spec.settings_base)
+        a.strb_i(1, 0, ext.ph_set_off)
     a.ldr_lit(0, ext.opt_mode_ram)
     a.strb_i(1, 0, 0)
     a.label("aoh_ui")
@@ -7563,7 +7567,8 @@ def _verify_speedlight_ext(
             u.mem_write(ext.ph_tile_struct + 0x4C, struct.pack("<I", 0x2003C900))
         u.mem_write(spec.prev_id_addr, bytes([37]))
         u.mem_write(ext.save_flag_addr, b"\x00")
-        u.mem_write(spec.settings_base + ext.ph_set_off, b"\x02")
+        setting = spec.settings_base + (1 if ext.ph_set_off is None else ext.ph_set_off)
+        u.mem_write(setting, b"\x01" if ext.ph_set_off is None else b"\x02")
         u.mem_write(ext.opt_mode_ram, b"\x02")
         ph_act = []
         clk_texts: dict[int, str] = {}
@@ -7601,7 +7606,7 @@ def _verify_speedlight_ext(
             "led": u.mem_read(ext.ext_sram + 1, 1)[0],
             "prev_id": u.mem_read(spec.prev_id_addr, 1)[0],
             "save": u.mem_read(ext.save_flag_addr, 1)[0],
-            "ph_set": u.mem_read(spec.settings_base + ext.ph_set_off, 1)[0],
+            "ph_set": u.mem_read(setting, 1)[0],
             "opt_ram": u.mem_read(ext.opt_mode_ram, 1)[0],
             "ph_act": ph_act,
             "texts": clk_texts,
@@ -7630,7 +7635,7 @@ def _verify_speedlight_ext(
     check(rk["key"] == 1 and rk["prev_id"] == 0xFF and rk["save"] == 1 and ar_clk_ok
           and rk["texts"].get(0x2003C140) == "开"
           and ro_on["texts"].get(want_opt_row + 0x40) == "开" and ro_off["texts"].get(want_opt_row + 0x40) == "关"
-          and ro_on["opt"] == 1 and ro_on["save"] == 1 and ro_on["ph_set"] == 0 and ro_on["opt_ram"] == 0 and "hide" in ro_on["ph_act"]
+          and ro_on["opt"] == 1 and ro_on["save"] == 1 and ro_on["ph_set"] == (1 if ext.ph_set_off is None else 0) and ro_on["opt_ram"] == 0 and "hide" in ro_on["ph_act"]
           and ro_off["opt"] == 0 and "show" in ro_off["ph_act"]
           and rfact["pc"] == ext.menu_click_hook_va + 6,
           "设置菜单点击验证: 密钥翻转%s + 光控隐藏与恢复(S1/S2归零) + 其他行正常响应"

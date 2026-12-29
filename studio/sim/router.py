@@ -85,6 +85,8 @@ def handle_sim_request(
 
     # ---- POST ----
     if m == "POST":
+        if rel == "rehearsal":
+            return 200, manager.rehearsal(data), "application/json"
         if rel == "preset":
             preset_id = data.get("preset") or data.get("id") or ""
             return 200, manager.load_preset(preset_id, key=data.get("key")), "application/json"

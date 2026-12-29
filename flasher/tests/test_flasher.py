@@ -727,6 +727,20 @@ class TestFullProtocolHardwareSimulation(unittest.TestCase):
         self.assertEqual(flashed, v2_fw.payload)
         self.assertFalse(flashed.endswith(G3_CONTAINER_MAGIC))
 
+    def test_g3_rejects_out_of_order_ack_before_advancing(self):
+        from flasher.proto_g3 import G3ProtocolError
+        fw = inspect_firmware(_find_sample("iT30ProC*.bin"))
+        dev = DeviceInfo("g3:0", "G3", 0x0483, 0x572B, "mock", "mock://g3v2",
+                         "G3 V2", g3_v2=True, g3_device_id="iT30ProC")
+        for stage, wrong in [(1, 3), (3, 1), (9, 3)]:
+            with self.subTest(stage=stage):
+                tx = MockG3HidDevice(v2_mode=True, device_id="iT30ProC")
+                enqueue = tx._enqueue_resp
+                tx._enqueue_resp = lambda cmd, data=b"": enqueue(wrong if cmd == stage else cmd, data)
+                with self.assertRaisesRegex(G3ProtocolError, "ACK"):
+                    flash_firmware(fw, dev, transport=tx)
+                self.assertEqual(len(tx.blocks), int(stage == 9))
+
     def test_g3_v2_slow_erase_ack_and_cancel_and_unparsed_hint(self) -> None:
         from flasher.proto_g3 import G3Flasher, G3ProtocolError
 
@@ -1751,6 +1765,30 @@ class TestUsbReliability(unittest.TestCase):
             element = {"address": 0x08004000, "size": len(data), "data": data}
             fw.g2_targets = [{"alt_setting": 0, "elements": [element]}]
         return fw, DeviceInfo(f"{proto}:0", proto, vid, pid, "mock", "p", proto)
+
+    def test_delayed_tail_is_not_success_in_manager_or_cli(self):
+        fw, dev = self.target("G3")
+        pending = dict(bytes_sent=4096, bytes_written=1024, dry_run=False)
+        def delayed(*args, **kwargs):
+            from flasher.engine import FlashProgress
+            kwargs["progress_cb"](FlashProgress(stage="write", done_bytes=1024,
+                                                 total_bytes=4096, message="尾部未确认"))
+            return pending
+        with mock.patch("flasher.engine.flash_firmware", side_effect=delayed):
+            job = FlasherManager().start_job(fw, dev)
+            deadline = time.monotonic() + 3
+            while job.status == "running" and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertEqual(job.status, "error")
+            self.assertIn("未确认", job.error)
+            self.assertEqual(job.progress.done_bytes, 1024)
+        with mock.patch("flasher.godox_flash.inspect_firmware", return_value=fw), \
+                mock.patch("flasher.godox_flash.scan_devices", return_value=[dev]), \
+                mock.patch("flasher.godox_flash.flash_firmware", return_value=pending), \
+                redirect_stdout(io.StringIO()) as out:
+            self.assertNotEqual(cli_main(["flash", "fixture.bin"]), 0)
+            self.assertIn("待确认", out.getvalue())
+            self.assertNotIn("[完成]", out.getvalue())
 
     def test_complete_with_synthetic_payload(self):
         for proto, tx in (("G1", MockG1XmegaDevice()), ("G2", MockG2Stm32DfuSeDevice()),

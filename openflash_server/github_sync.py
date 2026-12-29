@@ -216,6 +216,13 @@ def sync_once(force: bool = False) -> dict[str, Any]:
         if not v_ok:
             raise RuntimeError("validation failed: " + v_log)
         version = time.strftime("%Y.%m.%d", time.gmtime()) + "-" + sha[:7]
+        # A forced rebuild or a short-SHA collision must get a fresh release URL.
+        with store.db() as con:
+            base_version = version
+            suffix = 1
+            while con.execute("SELECT 1 FROM content_releases WHERE version=?", (version,)).fetchone():
+                suffix += 1
+                version = f"{base_version}-{suffix}"
         msg = (commit.get("message") or "").strip()
         first = msg.splitlines()[0] if msg else ""
         notes = first + ("\n" + "\n".join(msg.splitlines()[1:]) if "\n" in msg else "")
