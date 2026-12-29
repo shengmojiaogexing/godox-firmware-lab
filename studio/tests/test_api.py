@@ -551,6 +551,18 @@ class StudioApiTest(unittest.TestCase):
         self.assertNotRegex(text, r"三层纵深抗重放|1/8192|1\.3/1")
         self.assertNotIn("AR（抗重放）", row["usage"]["on"])
 
+    def test_ad100proii_legacy_pack_keeps_options_and_corrects_ar_hint(self):
+        device = studio_server._load_device("ad100proii").DEVICE
+        legacy = dict(device, usage=dict(device["usage"], on="ON 或 AR（抗重放）", toggle="滚动码待接入"),
+                      notes="刷入后只有打过同样密钥的引闪器能引闪本灯。")
+        with patch.object(studio_server, "_device_ids", return_value=["ad100proii"]), \
+                patch.object(studio_server, "_load_device", return_value=SimpleNamespace(DEVICE=legacy)):
+            row, = studio_server._device_rows()
+        for text in (row["notes"], row["usage"]["on"], row["usage"]["toggle"]):
+            self.assertIn("抗重放尚未启用", text)
+        self.assertEqual(row["options"], device["options"])
+        self.assertEqual(legacy["usage"]["on"], "ON 或 AR（抗重放）")
+
     def test_x3pron_card_selects_stock_revision(self):
         device = studio_server._load_device("x3pron").DEVICE
         early, current = device["sha256"], device["alternate_sha256"]

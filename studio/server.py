@@ -415,6 +415,13 @@ def _device_rows() -> list[dict]:
         present, size, actual = _cached_file_sha256(abs_path)
         info = _stock_profile(info, actual or info.get("alternate_sha256"))
         info = _studio_ttl_info(device_id, info)
+        # r8 内容包优先于内置模块；只修正旧菜单说明，不改已验签的选项和生成规则。
+        if device_id == "ad100proii":
+            usage = info.get("usage") or {}
+            if "AR（抗重放）" in usage.get("on", "") and "滚动码待接入" in usage.get("toggle", ""):
+                hint = "第 14 项 KEY：OFF 恢复原版，ON 启用私有配对；AR 目前与 ON 相同，抗重放尚未启用。"
+                info = dict(info, usage=dict(usage, on=hint, toggle=hint),
+                            notes=info.get("notes", "").replace("刷入后只有打过同样密钥的引闪器能引闪本灯。", hint))
         expected = info.get("sha256")
         matches = bool(present and expected and actual == expected)
         src_entry = sources.get(device_id) or {}
