@@ -1,6 +1,6 @@
 <div align="center">
 
-# Godox Firmware Lab · 神牛固件研究工坊（V9.1.2-r8 测试版）
+# Godox Firmware Lab · 神牛固件研究工坊（V9.1.2-r9 测试版）
 
 ### ⭐ 请给主项目 [shengmojiaogexing/godox-firmware-lab](https://github.com/shengmojiaogexing/godox-firmware-lab) 点 Star。
 
@@ -10,7 +10,7 @@
 
 **🔦 81 款闪光灯 / 38 款引闪器 / 8 款接收器** · KEY 私有配对与 AR 抗重放 · 常亮灯协同中控 · 原厂文件识别 · 免导出直刷 · 离线验证 · Windows / Android 更新中心
 
-[![GPL-3.0-or-later · V9.1.2-r8 · 127 个设备条目](docs/images/review-20261229/project.svg)](#models)
+[![GPL-3.0-or-later · V9.1.2-r9 · 127 个设备条目](docs/images/review-20261229/project.svg)](#models)
 [![Python 3.10+ · Windows / Linux / macOS](docs/images/review-20261229/python.svg)](#start)
 
 [📘 易读版](QUICKSTART.md)　·　[📱 设备清单](docs/设备清单.md)　·　[🖼️ 界面预览](#preview)　·　[💬 交流群](#group)　·　[🐛 问题反馈](https://github.com/shengmojiaogexing/godox-firmware-lab/issues)
@@ -22,7 +22,7 @@
 >
 > 🧪 **[主项目 · godox-firmware-lab](https://github.com/shengmojiaogexing/godox-firmware-lab)**：这里长期维护研究资料、源码、测试与构建脚本。不提供预编译程序、驱动安装包或开箱即用的运行环境。下载源码后请自行准备开发环境并构建。
 >
-> 📥 **[本轮安装包下载 · OpenFlash-Releases](https://github.com/shengmojiaogexing/OpenFlash-Releases/releases/tag/v9.1.2-r8-test)**：**2026 年 12 月 29 日 — 2027 年 1 月 3 日 23:59（北京时间）**。展开 **Assets**，选择 Windows 安装版 / 便携版 EXE 或 Android APK。下载无需群码，软件授权见 [QQ 群公告](#group)。
+> 📥 **[本轮安装包下载 · OpenFlash-Releases](https://github.com/shengmojiaogexing/OpenFlash-Releases/releases)**：**2026 年 12 月 29 日 — 2027 年 1 月 3 日 23:59（北京时间）**。展开 **Assets**，选择 Windows 安装版 / 便携版 EXE 或 Android APK。下载无需群码，软件授权见 [QQ 群公告](#group)。
 >
 > **到期后**，仅收起安装包子仓、关闭新授权。已通过本轮授权的客户端仍可联网使用，主仓和应用更新中心不受影响。下轮换码后需要重新验证。非开放期访问子仓可能显示 404。
 
@@ -59,7 +59,7 @@
 > [!IMPORTANT]
 > - **主仓长期提供源码**。这里维护项目实现、开源研究资料、设备说明和测试。主仓的源码 ZIP 不是安装包，下载后请按 [构建说明](#start) 准备环境。
 > - **安装包定期开放**。[OpenFlash-Releases](https://github.com/shengmojiaogexing/OpenFlash-Releases) 维护 Windows 安装版、便携版和 Android APK。子仓未开放时可能返回 404，主仓不受影响。
-> - **当前测试版**：Windows `9.1.2-r8`、Android `4.4.1`（`versionCode 20`，沿用此前调试证书）。尚未完成真机刷写验收。测试版请勿用于工作设备。
+> - **当前测试版**：Windows `9.1.2-r9`、Android `4.4.1`（`versionCode 20`，沿用此前调试证书）。尚未完成真机刷写验收。测试版请勿用于工作设备。
 > - **已安装用户**：更新中心单独提供软件更新、签名内容包与公告。固件规则更新要重启工坊才生效；更新本身不会把文件写进灯里。
 > - **机型维护**：原厂同版本可能有修订，除版本号还要看卡口、主板、文件大小与摘要。收录、离线验证和实机测试分开记录。
 > - **定制固件更新。** 新脚本随源码提供。AI 可以查这台设备上次正常使用的版本，保留配对，按你的要求更改选项。你确认后再写入，开机检查后告诉它结果。[查看步骤和同款两版的处理方法](docs/AI-UPDATE.md)。
@@ -357,7 +357,7 @@
 - **常用词**：**M 是手动调光**（自己选亮度，例如 1/32 比 1/16 更暗）；**TTL 是自动调光**（相机根据测光结果调节亮度；使用精准线性 TTL 时，引闪器和接收的灯都要支持，只支持手动调光的灯仍用 M 档）；**HSS 是高速同步**（当快门速度比普通闪光同步速度更快时用它配合快门，相机当前的快门模式也要允许闪光）；**ONE 是单拍，ALL 是群拍**（两个人轮流用同一套灯时各自选群拍，每次拍照前当前引闪器会重新发出自己的亮度设置，群拍不会让相机自动连拍）；**KEY 是配对开关**（使用私有配对时灯和引闪器要用同一把密钥，ON 开、OFF 关，支持 AR 的设备还能阻止旧的引闪信号被重复使用）。
 - **iT32R** 的「引闪 KEY」控制私有配对。旧版的 0-30m 对应 KEY ON，1-80m 对应 KEY OFF。这里不能调节距离。
 - **G1 / G2 / G3** 是设备的升级方式，不是型号。G1 用 `.fri`，G2 用 `.dfu`，G3 用 `.bin`（或 HID）。同一型号可能有两代主板，先看官方工具识别成哪一种，不要混刷。
-- **r8 / 4.4.1（20）** 是 Windows / Android 软件版本，不是机内显示的固件号。核对已写入的内容时，还要查生成记录、原厂版本和选项。
+- **r9 / 4.4.1（20）** 是 Windows / Android 软件版本，不是机内显示的固件号。核对已写入的内容时，还要查生成记录、原厂版本和选项。
 - **iT30Pro、iT32、iT32 王者荣耀版** 的新增菜单跟随系统语言。中文显示「KEY模式」和「隐藏光控」，英文显示 `KEY` 和 `Hide Opt`。开启「隐藏光控」会关闭 S1/S2 并隐藏光控入口。
 - **V100、V480、V1 mid N** 的中文菜单显示「抗重放」「关闭光控」和「开／关」。英文菜单保留 `Anti-Replay`、`No Optical` 和 `ON/OFF`。顶栏继续使用 `KEY`、`AR`、`ATK`。
 - **X3 六个卡口、X3 Pro 五个卡口** 首次初始化或恢复出厂设置时默认中文。开机时若读到有效的语言设置，仍沿用用户选择。载入 P1–P8 拍摄预设时保留当前语言和屏幕亮度。
@@ -486,13 +486,13 @@ python studio/server.py --port 18780 --open
 
 <a id="updates"></a>
 
-### 5. 安装版、自动更新、更新中心与 G1 驱动（r8）
+### 5. 安装版、自动更新、更新中心与 G1 驱动（r9）
 
 **只升级软件不用接灯。** 已开始刷写时，先等任务结束，再安装更新或重启应用。若提示本轮为测试版，请先备份配置并在非工作环境中验证。
 
 | 你看到的更新 | 它会改动什么 | 什么时候生效 |
 | --- | --- | --- |
-| Windows 核心 `9.1.2-r8` | 本机服务、界面、固件定制与刷机台授权、离线图文帮助 | 确认安装并重新打开应用后。 |
+| Windows 核心 `9.1.2-r9` | 本机服务、界面、固件定制与刷机台授权、离线图文帮助 | 确认安装并重新打开应用后。 |
 | Android `4.4.1`（20） | 原生界面、授权检查、USB 与固件处理逻辑 | 由系统安装器确认后生效；本次沿用调试证书。 |
 | 固件内容包 | 支持机型、选项和生成规则，不含原厂固件 | 下载、验签并重启应用后。 |
 | 设备固件 | 灯或引闪器内部的程序 | 只有另行确认并成功写入才会改变。 |
@@ -703,7 +703,7 @@ node studio/tests/probe_ar_file.mjs
 node studio/tests/probe_usb_reliability.mjs
 
 # 10. 检查更新中心的公开版本，需要联网（可加 --install-content 验证内容包）
-python openflash_update.py --platform windows --core 9.1.2-r8 --check
+python openflash_update.py --platform windows --core 9.1.2-r9 --check
 python openflash_update.py --platform android --core 4.4.1 --check
 
 # 11. 检查菜单、功率和触控，以及 DFU 文件读取
@@ -1054,6 +1054,12 @@ AD600BM (G3) 保持原版 M 档功率序列。两款都没有 1.1/1 扩展档。
 <a id="changes"></a>
 
 ## 📜 更新日志
+
+### 2026 年 12 月 29 日 · Windows 9.1.2-r9 测试版
+
+- **软件授权**：关闭弹窗或切换页面后，较晚返回的检查结果不再重新弹窗。「重新检查」保留输入，短暂断网后可重新核验已有授权。生成固件和进入刷机台仍需通过验证。
+- **AD100 Pro II V1.07**：按实际菜单显示功率选项。第 14 项 KEY 可掉电保存，AR 是预留状态，当前与 ON 相同，未启用抗重放。本次仅修正说明，不需要重刷设备。
+- **升级**：Windows r8 用户可在更新中心检查更新。Android 仍为 4.4.1（20），无须重装。感谢支持，⭐ Star 请点 [主项目](https://github.com/shengmojiaogexing/godox-firmware-lab)。
 
 ### 2026 年 12 月 29 日 · Windows 9.1.2-r8 / Android 4.4.1（20）测试版
 

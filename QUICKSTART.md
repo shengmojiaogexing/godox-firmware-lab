@@ -4,7 +4,7 @@
 
 **神牛固件研究工坊 · 查型号 / 更新工坊 / 制作固件 / 排查问题**
 
-[![GPL-3.0-or-later · V9.1.2-r8 · 127 个设备条目](docs/images/review-20261229/project.svg)](docs/设备清单.md)
+[![GPL-3.0-or-later · V9.1.2-r9 · 127 个设备条目](docs/images/review-20261229/project.svg)](docs/设备清单.md)
 
 [🏠 主项目首页](README.md)　·　[📱 设备清单](docs/设备清单.md)　·　[🧭 机内图标](docs/历史手册.md#icons)　·　[💬 QQ 群 546820728](README.md#group)
 
@@ -63,7 +63,9 @@
 
 ## 📢 2. 这次修了什么
 
-**本轮维护版（尚未公开发布）**：增加 V1mid S / F，区分 X3 Pro N V1.14 的两份原厂文件。固件定制改为「选择机型 → 配置固件 → 生成结果」，机型和授权说明见 [项目首页](README.md#start)。
+**Windows r9 测试版**：修复授权弹窗重复出现的问题。关闭后不会因旧请求返回而再次弹出，点「重新检查」也会保留输入。AD100 Pro II 的 AR 是预留状态，当前与 ON 相同。本次不需要重刷设备，Android 4.4.1 用户也不用重装。
+
+上一版增加了 V1mid S / F，并区分 X3 Pro N V1.14 的两份原厂文件。固件定制按「选择机型 → 配置固件 → 生成结果」操作，详见 [项目首页](README.md#start)。
 
 <div align="center">
   <img alt="设备库与已选机型" src="docs/images/review-20261229/desktop.png" width="820">
