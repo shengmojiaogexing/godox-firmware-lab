@@ -1,6 +1,6 @@
 <div align="center">
 
-# Godox Firmware Lab · 神牛固件研究工坊（V9.1.2-r9 测试版）
+# Godox Firmware Lab · 神牛固件研究工坊（V9.1.2-r9）
 
 ### ⭐ 请给主项目 [shengmojiaogexing/godox-firmware-lab](https://github.com/shengmojiaogexing/godox-firmware-lab) 点 Star。
 
