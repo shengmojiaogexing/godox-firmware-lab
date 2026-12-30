@@ -8,6 +8,8 @@ F = 0x08000000
 # The RAM vector tail is already reserved by this board profile. Radio
 # state occupies 0xc0..0xeb. settings[10] is a live peripheral variable.
 FLAG = 0x200000FC
+# The next three bytes are volatile receiver state. Clear the full
+# aligned word on load/reset, but only persist the low SHT byte.
 PREP = F + 0xF274
 MENU = F + 0xF2C8
 DRAW = F + 0x13DF4
@@ -84,18 +86,18 @@ def menu():
     a.emit(m.t_movs_imm(1, 0))
     a.label("store")
     a.ldr_pc(2, "flag")
-    a.emit(m.t_strb_imm(1, 2))
+    a.emit(m.t_str_imm(1, 2))
     a.emit(m.t_pop(1 << 4, pc=True))
     a.label("reset")
     a.ldr_pc(1, "flag")
     a.emit(m.t_movs_imm(0, 0))
-    a.emit(m.t_strb_imm(0, 1))
+    a.emit(m.t_str_imm(0, 1))
     a.emit(m.t_push(1 << 4, lr=True))
     a.bl(F + 0x5824)
     a.emit(m.t_pop(1 << 4, pc=True))
     a.label("clear")
     a.ldr_pc(1, "flag")
-    a.emit(m.t_strb_imm(5, 1))
+    a.emit(m.t_str_imm(5, 1))
     for off in (7, 8, 9):
         a.emit(m.t_strb_imm(5, 4, off))
     a.emit(m.t_bx_lr())
@@ -143,11 +145,15 @@ def verify(image, handlers):
     from unicorn.arm_const import UC_ARM_REG_R0 as r0
     from unicorn.arm_const import UC_ARM_REG_R1 as r1
     from unicorn.arm_const import UC_ARM_REG_R2 as r2
+    from unicorn.arm_const import UC_ARM_REG_R4 as r4
+    from unicorn.arm_const import UC_ARM_REG_R5 as r5
 
     ok = True
     for active in (0, 1):
         ram = {
-            FLAG: bytes([active]),
+            # Deliberately carry a stale backup and a directed-O meter.
+            # A menu toggle must preserve them, boot must not.
+            FLAG: bytes([active, 3, 0x51, 0x7F]),
             0x20001039: b"\2\x4a",
             0x20000430: b"\x0a",
             handlers.ui_base + handlers.off_open: b"\1",
@@ -159,14 +165,19 @@ def verify(image, handlers):
             )
             ok &= cpu.reg_read(UC_ARM_REG_PC) == m.UC_SENTINEL
             ok &= (
-                cpu.mem_read(FLAG, 1)[0] == 1 - active and cpu.mem_read(0x20001039, 2) == b"\2\x4a"
+                cpu.mem_read(FLAG, 4) == bytes([1 - active, 3, 0x51, 0x7F])
+                and cpu.mem_read(0x20001039, 2) == b"\2\x4a"
             )
         cpu = m.run_uc_call(image, F + 0x4D90, regs={r0: 0x20000FAC}, ram_init=ram)
         buf = bytes(cpu.mem_read(0x20000FAC, 64))
         cpu = m.run_uc_call(
-            image, F + 0xE910, ram_init={0x20000F64: buf, FLAG: b"\xff"}, stop_addr=F + 0xE914
+            image, F + 0xE910, ram_init={0x20000F64: buf, FLAG: b"\xff" * 4}, stop_addr=F + 0xE914
         )
-        ok &= cpu.mem_read(FLAG, 1)[0] == active and cpu.mem_read(0x20001039, 1)[0] == 2
+        ok &= cpu.mem_read(FLAG, 4) == bytes([active, 0, 0, 0]) and cpu.mem_read(0x20001039, 1)[0] == 2
+        for label in ("reset", "clear"):
+            cpu = m.run_uc_call(image, menu().labels[label], ram_init=ram,
+                                regs={r4: 0x20001030, r5: 0})
+            ok &= cpu.mem_read(FLAG, 4) == b"\0" * 4
         for mode in (1, 2):
             frames = []
 

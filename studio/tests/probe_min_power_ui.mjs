@@ -27,25 +27,13 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { pythonExecutable } from './python_executable.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const STUDIO = path.resolve(HERE, '..');
 const REPO = path.resolve(STUDIO, '..');
 const KEYPATCH = path.join(REPO, 'keypatch');
-// 解释器解析顺序：显式 PYTHON > 仓库内 .venv > 上一级仓库 .venv（git worktree 场景，
-// 例如 .fix3-work 这类工作树本身不带 .venv）> PATH 里的 python3。
-const PY = (function resolvePython() {
-  const candidates = [
-    process.env.PYTHON,
-    path.join(REPO, '.venv', 'bin', 'python'),
-    path.resolve(REPO, '..', '.venv', 'bin', 'python'),
-  ].filter(Boolean);
-  for (const c of candidates) {
-    try { if (fs.statSync(c).isFile()) return c; } catch (e) { /* 继续找下一个 */ }
-  }
-  // Windows 官方安装通常只有 `python`，Linux/macOS 为 `python3`。
-  return process.platform === 'win32' ? 'python' : 'python3';
-})();
+const PY = pythonExecutable(REPO);
 
 let pass = 0;
 let fail = 0;
@@ -108,7 +96,7 @@ print(json.dumps({
 }, ensure_ascii=True))
 `;
 
-const D = JSON.parse(execFileSync(PY, ['-c', DUMP_PY], {
+const D = JSON.parse(execFileSync(PY, ['-X', 'utf8', '-c', DUMP_PY], {
   cwd: REPO, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024,
 }));
 

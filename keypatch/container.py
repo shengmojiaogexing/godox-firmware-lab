@@ -56,8 +56,8 @@ def build(raw: bytes, name: str) -> bytes:
     raw = bytes(raw)
     if not raw:
         raise ValueError("raw 不能为空")
-    if not name:
-        raise ValueError("name 不能为空（且必须包含设备 ID 字符串）")
+    if not isinstance(name, str) or not name.strip() or not name.isprintable():
+        raise ValueError("容器内嵌文件名必须为可打印的非空文本")
     n = name.encode("utf-8")
     if len(n) > 0xFFFF:
         raise ValueError("name 太长（%d 字节，u16 上限 65535）" % len(n))
@@ -72,7 +72,7 @@ def verify(data: bytes) -> dict:
         ok      (bool)  MD5 与魔数/长度结构是否都通过
         total   (int)   容器总字节数
         payload (int)   payload 字节数（= 会被刷入的内容长度）
-        name    (str)   内嵌文件名（UTF-8 解码失败时用 replace 兜底）
+        name    (str)   内嵌文件名（严格 UTF-8）
         md5     (str)   容器内记录的 MD5（hex）
         error   (str|None) 结构不合法时的原因
     """
@@ -94,15 +94,36 @@ def verify(data: bytes) -> dict:
     name_bytes = data[-10 - name_len:-10]
     digest = data[-10 - name_len - 16:-10 - name_len]
     payload = data[:-10 - name_len - 16]
-    ok = hashlib.md5(payload).digest() == digest
+    try:
+        name = name_bytes.decode("utf-8")
+    except UnicodeDecodeError:
+        name = ""
+    error = None
+    if not name.strip() or not name.isprintable():
+        error = "内嵌文件名必须为可打印的非空 UTF-8 文本"
+    elif hashlib.md5(payload).digest() != digest:
+        error = "MD5 与 payload 不匹配（文件被截断/改动？）"
     return {
-        "ok": ok,
+        "ok": error is None,
         "total": total,
         "payload": len(payload),
-        "name": name_bytes.decode("utf-8", "replace"),
+        "name": name,
         "md5": digest.hex(),
-        "error": None if ok else "MD5 与 payload 不匹配（文件被截断/改动？）",
+        "error": error,
     }
+
+
+def unpack(data: bytes | bytearray) -> dict | None:
+    """Return the validated body without depending on the desktop USB driver."""
+    raw = bytes(data)
+    if not raw.endswith(MAGIC):
+        return None
+    result = verify(raw)
+    if not result["ok"]:
+        raise ValueError(result["error"])
+    size = result["payload"]
+    return {"payload": raw[:size], "payload_size": size, "footer_size": len(raw) - size,
+            "name": result["name"], "md5": result["md5"]}
 
 
 def _selftest() -> int:

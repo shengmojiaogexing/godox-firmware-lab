@@ -34,6 +34,8 @@ import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.OnBackPressedCallback
+import androidx.lifecycle.Lifecycle
 import androidx.appcompat.app.AppCompatActivity
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -73,6 +75,8 @@ class FlashStudioActivity : AppCompatActivity() {
     private val worker = Executors.newSingleThreadExecutor()
     private val busyFlag = AtomicBoolean(false)
     private val cancelFlag = AtomicBoolean(false)
+    private var checkingAccess = false
+    private var accessRequest = 0L
     private val timeFmt = SimpleDateFormat("HH:mm:ss", Locale.US)
 
     private var activeStep: Int = 0 // 0=选设备, 1=配密钥与功能, 2=生成与刷机
@@ -90,6 +94,7 @@ class FlashStudioActivity : AppCompatActivity() {
 
     private var currentDevice: GodoxUsbDeviceInfo? = null
     private var currentFirmware: FirmwareProbe.FirmwareInfo? = null
+    private var firmwareSelection = 0L
     private val generatedList = mutableListOf<FirmwarePatcher.GeneratedFirmware>()
     private var pendingExportTarget: FirmwarePatcher.GeneratedFirmware? = null
     private var presets: MutableList<FirmwarePatcher.KeyPreset> = mutableListOf()
@@ -153,16 +158,25 @@ class FlashStudioActivity : AppCompatActivity() {
         ActivityResultContracts.CreateDocument("application/octet-stream")
     ) { uri: Uri? ->
         val gen = pendingExportTarget ?: return@registerForActivityResult
+        pendingExportTarget = null
         if (uri != null) {
-            worker.execute {
-                try {
-                    contentResolver.openOutputStream(uri)?.use { it.write(gen.bytes) }
-                    appendLog("已导出: ${gen.filename} (${gen.bytes.size}B)")
-                    runOnUiThread { Toast.makeText(this, "已保存 ${gen.filename}", Toast.LENGTH_SHORT).show() }
-                } catch (e: Throwable) {
-                    appendLog("导出失败: ${e.message}")
-                    runOnUiThread { Toast.makeText(this, "导出失败: ${e.message}", Toast.LENGTH_SHORT).show() }
-                }
+            // A code rotation can happen while the system picker is open.
+            authorizeAction {
+                if (activeStep == 2 && generatedList.any { it === gen }) exportGenerated(uri, gen)
+            }
+        }
+    }
+
+    private fun exportGenerated(uri: Uri, gen: FirmwarePatcher.GeneratedFirmware) {
+        worker.execute {
+            try {
+                val stream = contentResolver.openOutputStream(uri, "wt") ?: error("无法打开保存位置")
+                stream.use { it.write(gen.bytes) }
+                appendLog("已导出: ${gen.filename} (${gen.bytes.size}B)")
+                runOnUiThread { Toast.makeText(this, "已保存 ${gen.filename}", Toast.LENGTH_SHORT).show() }
+            } catch (e: Exception) {
+                appendLog("导出失败: ${e.message}")
+                runOnUiThread { Toast.makeText(this, "导出失败: ${e.message}", Toast.LENGTH_SHORT).show() }
             }
         }
     }
@@ -181,10 +195,9 @@ class FlashStudioActivity : AppCompatActivity() {
                 }
                 UsbManager.ACTION_USB_DEVICE_DETACHED -> {
                     appendLog("USB OTG 已断开")
-                    if (!busyFlag.get()) {
-                        currentDevice = null
-                        refreshAllUi()
-                    }
+                    currentDevice = null
+                    cbManualConfirm.isChecked = false
+                    refreshAllUi()
                 }
             }
         }
@@ -192,6 +205,23 @@ class FlashStudioActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() = goBack()
+        })
+        UpdateManager.requireAuthorized(this, onCancel = { finish() }) { initializeStudio() }
+    }
+
+    private fun goBack() {
+        if (busyFlag.get()) {
+            Toast.makeText(this, "任务正在执行，请等待完成后再返回", Toast.LENGTH_SHORT).show()
+            return
+        }
+        accessRequest++
+        checkingAccess = false
+        if (activeStep > 0) switchStep(activeStep - 1) else finish()
+    }
+
+    private fun initializeStudio() {
         window.statusBarColor = Color.parseColor(CyberUi.BG)
         window.navigationBarColor = Color.parseColor(CyberUi.BG)
         usbManager = getSystemService(Context.USB_SERVICE) as UsbManager
@@ -226,10 +256,6 @@ class FlashStudioActivity : AppCompatActivity() {
                 val devs = MobileKeypatchBridge.loadAllDevices(this)
                 runOnUiThread {
                     allDevices = devs
-                    if (selectedDeviceIds.isEmpty()) {
-                        devs.firstOrNull { it.id == "ad100" }?.let { ensureDeviceSelected(it.id, select = true) }
-                            ?: devs.firstOrNull()?.let { ensureDeviceSelected(it.id, select = true) }
-                    }
                     renderDeviceGrid()
                     renderDeviceOptionsPanel()
                     refreshAllUi()
@@ -247,7 +273,8 @@ class FlashStudioActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         runCatching { unregisterReceiver(usbReceiver) }
-        worker.shutdownNow()
+        // A system-initiated teardown must not interrupt an erase/write already in flight.
+        worker.shutdown()
         super.onDestroy()
     }
 
@@ -269,7 +296,7 @@ class FlashStudioActivity : AppCompatActivity() {
         val btnBack = makeCompactBtn("←", CyberUi.SURFACE, CyberUi.TEXT).apply {
             setPadding(CyberUi.dp(12), CyberUi.dp(6), CyberUi.dp(12), CyberUi.dp(6))
             setOnClickListener {
-                if (activeStep > 0 && !busyFlag.get()) switchStep(activeStep - 1) else finish()
+                goBack()
             }
         }
         val tvTitle = TextView(this).apply {
@@ -319,7 +346,7 @@ class FlashStudioActivity : AppCompatActivity() {
                 typeface = Typeface.DEFAULT_BOLD
                 gravity = Gravity.CENTER
                 setPadding(CyberUi.dp(6), CyberUi.dp(8), CyberUi.dp(6), CyberUi.dp(8))
-                setOnClickListener { if (!busyFlag.get()) switchStep(i) }
+                setOnClickListener { if (!busyFlag.get() && !checkingAccess) switchStep(i) }
             }
             stepPills[i] = pill
             stepper.addView(pill, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -706,7 +733,10 @@ class FlashStudioActivity : AppCompatActivity() {
         swVerify = Switch(this).apply { text = "G1/G2 回读校验  "; isChecked = true; setTextColor(Color.parseColor(CyberUi.TEXT)); textSize = 12.5f }
         swDryRun = Switch(this).apply {
             text = "模拟演练"; isChecked = false; setTextColor(Color.parseColor(CyberUi.SUBTEXT)); textSize = 12.5f
-            setOnCheckedChangeListener { _, _ -> refreshAllUi() }
+            setOnCheckedChangeListener { _, _ ->
+                cbManualConfirm.isChecked = false
+                refreshAllUi()
+            }
         }
         swRow.addView(swVerify); swRow.addView(swDryRun)
         safeCard.addView(swRow)
@@ -859,8 +889,22 @@ class FlashStudioActivity : AppCompatActivity() {
         refreshAllUi()
     }
 
+    private fun authorizeAction(action: () -> Unit) {
+        if (checkingAccess || busyFlag.get()) return
+        checkingAccess = true
+        val id = ++accessRequest
+        refreshAllUi()
+        fun finishCheck(authorized: Boolean) {
+            if (id != accessRequest) return
+            checkingAccess = false
+            refreshAllUi()
+            if (authorized && !busyFlag.get() && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) action()
+        }
+        UpdateManager.requireAuthorized(this, onCancel = { finishCheck(false) }) { finishCheck(true) }
+    }
+
     private fun onPrimaryCtaClicked() {
-        if (busyFlag.get()) return
+        if (busyFlag.get() || checkingAccess) return
         when (activeStep) {
             0 -> {
                 if (selectedDeviceIds.isEmpty()) {
@@ -869,8 +913,17 @@ class FlashStudioActivity : AppCompatActivity() {
                 }
                 switchStep(1)
             }
-            1 -> generateAllSelectedFirmwares()
-            2 -> startFlashing()
+            1 -> authorizeAction { if (activeStep == 1) generateAllSelectedFirmwares() }
+            2 -> {
+                val device = currentDevice
+                val firmware = currentFirmware
+                val dry = swDryRun.isChecked
+                val verify = swVerify.isChecked
+                authorizeAction {
+                    if (activeStep == 2 && device === currentDevice && firmware === currentFirmware &&
+                        dry == swDryRun.isChecked && verify == swVerify.isChecked) startFlashing()
+                }
+            }
         }
     }
 
@@ -922,7 +975,7 @@ class FlashStudioActivity : AppCompatActivity() {
         deviceGrid.removeAllViews()
         if (allDevices.isEmpty()) {
             deviceGrid.addView(TextView(this).apply {
-                text = "正在加载全系 125 款设备库..."
+                text = "正在加载设备库..."
                 textSize = 13f; gravity = Gravity.CENTER; setTextColor(Color.parseColor(CyberUi.SUBTEXT))
                 setPadding(0, CyberUi.dp(32), 0, CyberUi.dp(32))
             })
@@ -1294,17 +1347,17 @@ class FlashStudioActivity : AppCompatActivity() {
     }
 
     private fun importArSecretFile(uri: Uri) {
-        val name = queryDisplayName(uri)
         worker.execute {
             try {
-                val raw = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                val name = queryDisplayName(uri)
+                val raw = contentResolver.openInputStream(uri)?.use { FirmwareProbe.readFirmwareInput(it) }
                     ?: throw IllegalStateException("无法读取文件")
                 if (raw.isEmpty()) throw IllegalArgumentException("文件为空")
                 val sec = FirmwarePatcher.deriveArSecretFromFileBytes(raw)
                 runOnUiThread {
                     currentArSecret = sec
                     validateKeyUi()
-                    appendLog("AR 密钥文件派生: $name -> SHA-256 前 128 位 ${sec.take(8)}…（完整值已填入 AR 密钥）")
+                    appendLog("已从文件派生并填入 AR 密钥")
                     Toast.makeText(this, "已从 $name 派生 128-bit AR 密钥并自动填入", Toast.LENGTH_LONG).show()
                 }
             } catch (e: Throwable) {
@@ -1316,11 +1369,13 @@ class FlashStudioActivity : AppCompatActivity() {
 
     private fun importStockFirmware(uri: Uri) {
         val item = importStockTarget ?: return
-        val fname = queryDisplayName(uri)
-        appendLog("导入 ${item.model} 原厂固件: $fname")
+        importStockTarget = null
         worker.execute {
             try {
-                val raw = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: throw IllegalStateException("无法读取文件")
+                val fname = queryDisplayName(uri)
+                appendLog("导入 ${item.model} 原厂固件: $fname")
+                val raw = contentResolver.openInputStream(uri)?.use { FirmwareProbe.readFirmwareInput(it, 64 * 1024 * 1024) }
+                    ?: throw IllegalStateException("无法读取文件")
                 FirmwarePatcher.saveImportedStock(this, item.toCatalogItem(), raw, fname)
                 appendLog("${item.model} 原厂固件校验通过并已缓存")
                 runOnUiThread { renderDeviceGrid(); Toast.makeText(this, "${item.model} 原厂固件已缓存", Toast.LENGTH_SHORT).show() }
@@ -1340,15 +1395,21 @@ class FlashStudioActivity : AppCompatActivity() {
         val optsSnapshot = targets.associateWith { perDeviceOptions[it]?.toMap() ?: emptyMap() }
         val wantContainer = makeG3Container
 
+        firmwareSelection++
+        generatedList.clear()
+        currentFirmware = null
+        cbManualConfirm.isChecked = false
+        progressPanel.visibility = View.GONE
+        renderGeneratedList()
         busyFlag.set(true)
         refreshAllUi()
-        appendLog("开始生成 ${targets.size} 台设备定制固件 (KEY=0x${String.format(Locale.US, "%04X", key16)})")
+        appendLog("开始生成 ${targets.size} 台设备定制固件")
 
         worker.execute {
             val out = mutableListOf<FirmwarePatcher.GeneratedFirmware>()
             try {
                 for (did in targets) {
-                    val meta = allDevices.firstOrNull { it.id == did } ?: continue
+                    val meta = allDevices.firstOrNull { it.id == did } ?: error("未知设备 $did")
                     runOnUiThread { tvBottomHint.text = "正在生成 ${meta.model}..." }
                     val stockRaw = FirmwarePatcher.fetchOrLoadStock(this, meta.toCatalogItem()) { appendLog(it) }
                     val gen = MobileKeypatchBridge.generateFirmware(
@@ -1397,8 +1458,11 @@ class FlashStudioActivity : AppCompatActivity() {
                     bottomMargin = CyberUi.dp(6)
                 }
                 setOnClickListener {
+                    if (busyFlag.get() || checkingAccess) return@setOnClickListener
+                    firmwareSelection++
                     currentFirmware = gen.info
                     cbManualConfirm.isChecked = false
+                    progressPanel.visibility = View.GONE
                     renderGeneratedList()
                     refreshAllUi()
                 }
@@ -1417,8 +1481,12 @@ class FlashStudioActivity : AppCompatActivity() {
             val btnSave = makeCompactBtn("导出", CyberUi.SURFACE_ALT, CyberUi.CYAN).apply {
                 textSize = 11.5f
                 setOnClickListener {
-                    pendingExportTarget = gen
-                    exportFwLauncher.launch(gen.filename)
+                    authorizeAction {
+                        if (activeStep == 2 && generatedList.any { it === gen }) {
+                            pendingExportTarget = gen
+                            exportFwLauncher.launch(gen.filename)
+                        }
+                    }
                 }
             }
             row.addView(infoCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = CyberUi.dp(8) })
@@ -1428,22 +1496,35 @@ class FlashStudioActivity : AppCompatActivity() {
     }
 
     private fun loadExternalFirmware(uri: Uri) {
-        val fname = queryDisplayName(uri)
-        appendLog("解析外部固件: $fname")
+        if (busyFlag.get() || checkingAccess) return
+        val selection = ++firmwareSelection
+        currentFirmware = null
+        cbManualConfirm.isChecked = false
+        progressPanel.visibility = View.GONE
+        renderGeneratedList()
+        refreshAllUi()
         worker.execute {
             try {
-                val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: throw IllegalStateException("无法读取文件")
+                val fname = queryDisplayName(uri)
+                appendLog("解析外部固件: $fname")
+                val bytes = contentResolver.openInputStream(uri)?.use { FirmwareProbe.readFirmwareInput(it) } ?: throw IllegalStateException("无法读取文件")
                 val info = FirmwareProbe.inspect(bytes, fname)
                 runOnUiThread {
+                    if (selection != firmwareSelection || busyFlag.get() || checkingAccess ||
+                        isFinishing || isDestroyed) return@runOnUiThread
                     currentFirmware = info
                     cbManualConfirm.isChecked = false
                     renderGeneratedList()
                     refreshAllUi()
-                    Toast.makeText(this, "已载入 ${info.filename}", Toast.LENGTH_SHORT).show()
+                    val message = if (info.valid) "已载入 ${info.filename}" else "校验失败，不能刷入该文件"
+                    Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
                 }
             } catch (e: Throwable) {
                 appendLog("解析失败: ${e.message}")
-                runOnUiThread { Toast.makeText(this, "解析失败: ${e.message}", Toast.LENGTH_LONG).show() }
+                runOnUiThread {
+                    if (selection == firmwareSelection && !isFinishing && !isDestroyed)
+                        Toast.makeText(this, "解析失败: ${e.message}", Toast.LENGTH_LONG).show()
+                }
             }
         }
     }
@@ -1574,7 +1655,10 @@ class FlashStudioActivity : AppCompatActivity() {
         tvSafetyBanner.setTextColor(Color.parseColor(safety.colorHex))
         cbManualConfirm.visibility = if (safety.needManual) View.VISIBLE else View.GONE
 
-        val busy = busyFlag.get()
+        val busy = busyFlag.get() || checkingAccess
+        cbManualConfirm.isEnabled = !busy
+        swDryRun.isEnabled = !busy
+        swVerify.isEnabled = !busy
         // 根据当前步骤更新底部唯一主操作栏
         when (activeStep) {
             0 -> {
@@ -1591,7 +1675,7 @@ class FlashStudioActivity : AppCompatActivity() {
                 val minLbl = if (globalMinPower == "stock") "原厂" else "1/$globalMinPower"
                 val maxLbl = if (globalMaxPower == "stock") "1/1" else "$globalMaxPower/1"
                 tvBottomHint.text = "将用真 Python keypatch 为 ${selectedDeviceIds.size} 台设备生成固件 · 功率 $minLbl~$maxLbl"
-                btnBottomPrimary.text = if (busy) "正在生成定制固件..." else "生成定制固件 (${selectedDeviceIds.size} 台) →"
+                btnBottomPrimary.text = if (checkingAccess) "正在确认授权..." else if (busy) "正在生成定制固件..." else "生成定制固件 (${selectedDeviceIds.size} 台) →"
                 val en = !busy && selectedDeviceIds.isNotEmpty()
                 btnBottomPrimary.isEnabled = en
                 btnBottomPrimary.alpha = if (en) 1f else 0.45f
@@ -1599,7 +1683,13 @@ class FlashStudioActivity : AppCompatActivity() {
             }
             2 -> {
                 tvBottomHint.text = fw?.let { "待刷：${it.filename} (${it.protocol})" } ?: "请先生成或导入待刷固件"
-                btnBottomPrimary.text = if (busy) "正在刷写，请勿拔线..." else if (swDryRun.isChecked) "开始模拟演练刷写" else "一键 USB-C OTG 刷入固件"
+                btnBottomPrimary.text = when {
+                    checkingAccess -> "正在确认授权..."
+                    busy && swDryRun.isChecked -> "正在演练，未写入硬件"
+                    busy -> "正在刷写，请勿拔线..."
+                    swDryRun.isChecked -> "开始模拟演练刷写"
+                    else -> "一键 USB-C OTG 刷入固件"
+                }
                 val en = !busy && safety.canFlash
                 btnBottomPrimary.isEnabled = en
                 btnBottomPrimary.alpha = if (en) 1f else 0.45f
@@ -1625,11 +1715,12 @@ class FlashStudioActivity : AppCompatActivity() {
         val wakeLock = runCatching { pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "OpenFlashStudio:UsbFlashLock").apply { acquire(5 * 60 * 1000L) } }.getOrNull()
 
         val onProgress: (String, Int, Int, String) -> Unit = { stage, done, total, msg ->
+            fun scaled(span: Int) = (done.toLong() * span / maxOf(1, total)).toInt()
             val pct = when (stage) {
                 "init" -> 30
-                "erase" -> if (total > 0) 50 + (done * 150 / maxOf(1, total)) else 120
-                "write" -> 200 + (done * (if (verify && fw.protocol != "G3") 600 else 780) / maxOf(1, total))
-                "verify" -> 800 + (done * 180 / maxOf(1, total))
+                "erase" -> if (total > 0) 50 + scaled(150) else 120
+                "write" -> 200 + scaled(if (verify && fw.protocol != "G3") 600 else 780)
+                "verify" -> 800 + scaled(180)
                 "boot" -> 990
                 "done" -> 1000
                 else -> 0
@@ -1668,8 +1759,9 @@ class FlashStudioActivity : AppCompatActivity() {
                         else -> throw IllegalStateException("不支持的协议: ${fw.protocol}")
                     }
                 }
-                appendLog("刷写全部完成！可安全拔线并开机。")
-                runOnUiThread { Toast.makeText(this, "固件刷写成功！", Toast.LENGTH_LONG).show() }
+                val message = if (dry) "演练完成，未写入硬件" else "刷写流程已完成，请按机型说明重启并核对版本"
+                appendLog(message)
+                runOnUiThread { Toast.makeText(this, message, Toast.LENGTH_LONG).show() }
             } catch (e: Throwable) {
                 appendLog("刷写失败: ${e.message}")
                 runOnUiThread {

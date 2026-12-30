@@ -26,6 +26,7 @@ import traceback
 import urllib.request
 import webbrowser
 import zipfile
+from contextlib import contextmanager
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, unquote, urlparse
@@ -54,12 +55,17 @@ if KEYPATCH_DIR not in sys.path:
 # 固件内容包：在导入 keypatch 之前启用已安装的内容包（优先于内置版本）
 try:
     import openflash_update as ofs_updater  # noqa: E402
-    ofs_updater.activate_content(REPO)
+    if not os.environ.get("OPENFLASH_ACTIVE_CONTENT") and ofs_updater.checkout_supersedes_pack(REPO):
+        print("[studio] 已安装的自动内容包早于当前源码，本次使用工作树规则。", file=sys.stderr)
+    else:
+        ofs_updater.activate_content(REPO)
 except Exception:  # noqa: BLE001
     ofs_updater = None
 
 import antireplay  # noqa: E402  (keypatch/antireplay.py)
 import common  # noqa: E402  (keypatch/common.py)
+# Older installed content predates multiple stock revisions.
+_stock_profile = getattr(common, "stock_profile", lambda info, digest: info)
 import devices as dev_registry  # noqa: E402  (keypatch/devices/__init__.py)
 import fw_fetcher  # noqa: E402  (studio/fw_fetcher.py)
 
@@ -198,7 +204,7 @@ _TTL_BUILD_LABEL = "精准线性协议与测光修正"
 _TTL_BUILD = "生成固件时决定是否启用精准线性协议。关闭后使用标准原版协议。此机型没有机内切换入口。"
 
 
-def _ttl_menu_help(device_id: str, opt_ids: set[str]) -> tuple[str, str]:
+def _ttl_menu_help(device_id: str, opt_ids: set[str], info: dict) -> tuple[str, str]:
     """Return only the on-device controls this build can expose."""
     if device_id.startswith("v100"):
         return "在设置中选择，无需开启 Gr 选组。" + _TTL_MIXED, _TTL_RECEIVE
@@ -207,6 +213,8 @@ def _ttl_menu_help(device_id: str, opt_ids: set[str]) -> tuple[str, str]:
         tx = "生成时同时开启「TTL 发射」和「主控 Gr 滑动选组」后，可在设置中切换。"
         return (tx + _TTL_MIXED if "native_ttl" in opt_ids else ""), rx
     if device_id.startswith("x3") and opt_ids & {"canon_ttl", "native_ttl"}:
+        if device_id == "x3pron" and info.get("alternate_sha256") and info["alternate_sha256"] == info.get("sha256"):
+            return ("新版 V1.14 保留原厂热靴，请勿开启此项。仅早期 V1.14 支持通过触摸屏入口切换。" + _TTL_MIXED), ""
         requirement = "和触摸屏入口" if device_id.startswith("x3pro") else ""
         return f"生成时开启「TTL 发射」{requirement}后，可在设置中切换发射协议，关机后保留选择。" + _TTL_MIXED, ""
     return "", ""
@@ -216,7 +224,7 @@ def _studio_ttl_info(device_id: str, info: dict) -> dict:
     """Adapt display copy only. Never mutate DEVICE or change build options."""
     opts = info.get("options") or []
     opt_ids = {o.get("id") for o in opts if isinstance(o, dict)}
-    tx, rx = _ttl_menu_help(device_id, opt_ids)
+    tx, rx = _ttl_menu_help(device_id, opt_ids, info)
     if not (tx or rx or "native_ttl" in opt_ids):
         return info
 
@@ -262,7 +270,12 @@ def _build_feature_summary(device_id: str, kind: str, info: dict) -> dict:
         }
     ]
 
-    if "anti_replay" in opt_ids or "抗重放" in text or "speck" in low:
+    # AD100 Pro II 的 AR 是预留标签。直接列出机型选项，避免从说明中误推抗重放和功率范围。
+    menu14 = device_id == "ad100proii" and "key_menu14" in opt_ids
+    if menu14:
+        features.extend({"name": opt["label"], "effect": opt.get("desc") or opt.get("description", "")}
+                        for opt in opts if isinstance(opt, dict) and opt.get("label"))
+    elif "anti_replay" in opt_ids or "抗重放" in text or "speck" in low:
         if "物理层" in text and "speck" not in low:
             features.append({
                 "name": "物理层抗重放 (白化+8B前导+频偏)",
@@ -274,7 +287,8 @@ def _build_feature_summary(device_id: str, kind: str, info: dict) -> dict:
                 "effect": "12B SPECK-64/128 滚动码 + 32-bit MAC + CC2500 硬件白化 + 密钥频偏(>403.2us 物理阻断 ESP32-S3 重放)，支持 W=4096 滑动窗与 KeeLoq 重同步。",
             })
 
-    if "unlock_1024" in opt_ids or "min_power_level" in opt_ids or "1/8192" in text or "1/1024" in text or "1/512" in text:
+    if not menu14 and ("unlock_1024" in opt_ids or "min_power_level" in opt_ids or
+                       "1/8192" in text or "1/1024" in text or "1/512" in text):
         features.append({
             "name": "超低功率解锁 (至 1/8192)",
             "effect": (
@@ -284,7 +298,8 @@ def _build_feature_summary(device_id: str, kind: str, info: dict) -> dict:
             ),
         })
 
-    if "overdrive_11" in opt_ids or "overdrive_level" in opt_ids or "1.3/1" in text or "1.1/1" in text:
+    if not menu14 and ("overdrive_11" in opt_ids or "overdrive_level" in opt_ids or
+                       "1.3/1" in text or "1.1/1" in text):
         features.append({
             "name": "1.1/1..1.3/1 安全超频满放 (途径 A)",
             "effect": "不改动高压电容目标电压（零过压风险），仅安全延长 IGBT 放动脉宽，在 1/1 之上多出 1.1/1..1.3/1 强力输出且绝不跳过 1/1。",
@@ -332,7 +347,7 @@ def _build_feature_summary(device_id: str, kind: str, info: dict) -> dict:
             "effect": "在原生「设置 -> 设备信息」页 Model / Firmware 两行下方新增一行实时电量，复用原版 permille 链路换算百分比，整数去抖（仅百分比变化才重绘）；不新增采样、不改电压门限、不改电池图标，原版电量显示（图标 + 分档）100% 完好保留。",
         })
 
-    tx, rx = _ttl_menu_help(device_id, opt_ids)
+    tx, rx = _ttl_menu_help(device_id, opt_ids, info)
     if tx:
         features.append({"name": _TTL_TX, "effect": tx})
     elif "native_ttl" in opt_ids:
@@ -393,11 +408,20 @@ def _device_rows() -> list[dict]:
             mod = None
         if mod is None:
             continue
-        info = _studio_ttl_info(device_id, getattr(mod, "DEVICE", {}) or {})
+        info = getattr(mod, "DEVICE", {}) or {}
         fb = _FALLBACK_META.get(device_id, {})
         image = info.get("image", "")
         abs_path = _resolve(image)
         present, size, actual = _cached_file_sha256(abs_path)
+        info = _stock_profile(info, actual or info.get("alternate_sha256"))
+        info = _studio_ttl_info(device_id, info)
+        # r8 内容包优先于内置模块；只修正旧菜单说明，不改已验签的选项和生成规则。
+        if device_id == "ad100proii":
+            usage = info.get("usage") or {}
+            if "AR（抗重放）" in usage.get("on", "") and "滚动码待接入" in usage.get("toggle", ""):
+                hint = "第 14 项 KEY：OFF 恢复原版，ON 启用私有配对；AR 目前与 ON 相同，抗重放尚未启用。"
+                info = dict(info, usage=dict(usage, on=hint, toggle=hint),
+                            notes=info.get("notes", "").replace("刷入后只有打过同样密钥的引闪器能引闪本灯。", hint))
         expected = info.get("sha256")
         matches = bool(present and expected and actual == expected)
         src_entry = sources.get(device_id) or {}
@@ -419,7 +443,9 @@ def _device_rows() -> list[dict]:
             "base": ("0x%08X" % base) if isinstance(base, int) else str(base or ""),
             "out_name": info.get("out_name", "%s_key{key:04X}.bin" % device_id),
             "out_size": info.get("out_size"),
+            "stock_version": src_entry.get("version") or info.get("stock_version", ""),
             "original_sha256": expected,
+            "stock_digests": list(dict.fromkeys(filter(None, [mod.DEVICE.get("sha256"), mod.DEVICE.get("alternate_sha256")]))),
             "firmware": {
                 "present": present,
                 "path": _rel(abs_path),
@@ -651,7 +677,7 @@ def _new_build_id(key: int, builds_dir: str) -> str:
     stem = "%s_%04X" % (time.strftime("%Y%m%d-%H%M%S"), key)
     candidate = stem
     n = 2
-    while os.path.isdir(os.path.join(builds_dir, candidate)):
+    while os.path.lexists(os.path.join(builds_dir, candidate)):
         candidate = "%s-%d" % (stem, n)
         n += 1
     return candidate
@@ -685,23 +711,43 @@ def _normalize_patch_log(log) -> list[dict]:
     return out
 
 
+@contextmanager
+def _stage_build(builds_dir: str, build_id: str):
+    """Keep the batch private until its last file and archive have closed."""
+    os.makedirs(builds_dir, exist_ok=True)
+    staging = tempfile.mkdtemp(prefix=".generating-", dir=builds_dir)
+    try:
+        yield staging
+        os.rename(staging, os.path.join(builds_dir, build_id))
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+
+
 def _build_zip(build_dir: str, build_id: str) -> str:
     """把生成目录里的固件打包成 all.zip（不含 manifest.json）。"""
     zip_path = os.path.join(build_dir, "all.zip")
-    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
-        for name in sorted(os.listdir(build_dir)):
-            full = os.path.join(build_dir, name)
-            if not os.path.isfile(full):
-                continue
-            if name in ("manifest.json", "all.zip"):
-                continue
-            zf.write(full, arcname=name)
+    # History can rebuild a missing ZIP while another tab is downloading it.
+    fd, tmp = tempfile.mkstemp(prefix=".packing-", dir=build_dir)
+    os.close(fd)
+    try:
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zf:
+            for name in sorted(os.listdir(build_dir)):
+                full = os.path.join(build_dir, name)
+                if name.startswith(".") or name in ("manifest.json", "all.zip"):
+                    continue
+                if os.path.isfile(full) and not os.path.islink(full):
+                    zf.write(full, arcname=name)
+        os.replace(tmp, zip_path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
     return zip_path
 
 
 def _apply_patch(mod, src: bytes, key: int, options: dict | None, ar_secret: str):
     """批量导出与内存直刷共用同一次选项校验，不以默认值重试失败的构建。"""
-    info = mod.DEVICE
+    info = _stock_profile(mod.DEVICE, _sha256(src))
     try:
         norm = common.normalize_options(info, options)
         with antireplay.ar_secret_context(ar_secret):
@@ -725,11 +771,26 @@ def _select_flash_target(devices, usb_id: str, protocol: str):
     return matched[0] if matched else None
 
 
+def _bool_flag(body: dict, name: str, default: bool, *, allow_null: bool = False) -> bool:
+    value = body.get(name, default)
+    if value is None and allow_null:
+        return default
+    if type(value) is not bool:
+        raise ApiError(f"{name} 必须是 JSON 布尔值")
+    return value
+
+
+def _device_queue(body: dict, name: str) -> list[str]:
+    value = body.get(name, [])
+    if not isinstance(value, list) or any(not isinstance(item, str) or not item.strip() for item in value):
+        raise ApiError(f"{name} 必须是设备 ID 字符串列表")
+    return value
+
+
 def _validate_flash_flags(body: dict) -> None:
     # 字符串 "false" 在 Python 中为真，不能把它当作用户已确认型号或已开启强制刷写。
     for name in ("force", "user_confirmed_model", "verify", "dry_run"):
-        if name in body and not isinstance(body[name], bool):
-            raise ApiError(f"{name} 必须是 JSON 布尔值")
+        _bool_flag(body, name, False)
 
 
 def _validate_unified_config(cfg: dict) -> None:
@@ -745,7 +806,7 @@ def _validate_unified_config(cfg: dict) -> None:
             raise ApiError(f"unified_config.{name} 取值非法，可选值为 {', '.join(allowed)}")
 
 
-def api_generate(payload: dict, builds_dir: str) -> dict:
+def api_generate(payload: dict, builds_dir: str, *, progress=None, before_publish=None) -> dict:
     key = _parse_key(payload.get("key"))
     ar_secret = antireplay.normalize_ar_secret(payload.get("ar_secret"))
     ar_security = antireplay.classify_ar_secret(ar_secret)
@@ -754,10 +815,9 @@ def api_generate(payload: dict, builds_dir: str) -> dict:
         raise ApiError("请至少选择一台设备")
     if any(not isinstance(d, str) for d in device_ids):
         raise ApiError("devices 必须是设备 ID 字符串列表")
-    do_verify = bool(payload.get("verify", True))
-    want_container = bool(payload.get("container", False))
-    raw_auto_fetch = payload.get("auto_fetch", True)
-    auto_fetch = True if raw_auto_fetch is None else bool(raw_auto_fetch)
+    do_verify = _bool_flag(payload, "verify", True)
+    want_container = _bool_flag(payload, "container", False)
+    auto_fetch = _bool_flag(payload, "auto_fetch", True, allow_null=True)
     options_map = payload.get("options")
     if options_map is not None and not isinstance(options_map, dict):
         raise ApiError("options 必须是 JSON 对象（按 device_id 分组）")
@@ -777,11 +837,16 @@ def api_generate(payload: dict, builds_dir: str) -> dict:
         if d not in ordered:
             ordered.append(d)
 
+    def report(phase, complete=0, device=None):
+        if progress is not None:
+            progress({"phase": phase, "complete": complete, "total": len(ordered), "device": device})
+
     fetched: list[str] = []
     missing = [d for d in ordered if not known[d]["firmware"]["matches"]]
     if missing and auto_fetch:
         fetchable_missing = [d for d in missing if known[d]["firmware"].get("fetchable")]
         if fetchable_missing:
+            report("fetch")
             fetch_res = fw_fetcher.fetch_devices(fetchable_missing)
             results = fetch_res.get("results") or {}
             fetched = [
@@ -809,18 +874,18 @@ def api_generate(payload: dict, builds_dir: str) -> dict:
             for d in missing)
         raise ApiError("原版固件未就绪: %s —— 请先放入/上传原版固件" % detail, devices=missing)
 
+    report("queued")
     with _gen_lock:
         build_id = _new_build_id(key, builds_dir)
-        build_dir = os.path.join(builds_dir, build_id)
-        os.makedirs(build_dir, exist_ok=True)
         files: list[dict] = []
-        try:
+        with _stage_build(builds_dir, build_id) as build_dir:
             for device_id in ordered:
+                report("patch", len(files), device_id)
                 mod = _load_device(device_id)
                 info = dict(getattr(mod, "DEVICE", {}) or {})
                 src_path = _resolve(info.get("image", ""))
                 src = common.read_file(src_path)
-                expected = info.get("sha256")
+                expected = _stock_profile(info, _sha256(src)).get("sha256")
                 if expected and _sha256(src) != expected:
                     raise ApiError("%s 的原版固件 sha256 不匹配，拒绝打补丁" % device_id)
                 patched, patch_log, norm_opts = _apply_patch(
@@ -831,6 +896,7 @@ def api_generate(payload: dict, builds_dir: str) -> dict:
                 verify_results = []
                 warnings = []
                 if do_verify:
+                    report("verify", len(files), device_id)
                     verifier = getattr(mod, "verify", None)
                     if verifier is None:
                         raise ApiError("%s 未提供 verify()，已中止导出" % device_id)
@@ -872,29 +938,27 @@ def api_generate(payload: dict, builds_dir: str) -> dict:
                     "extra_files": extra_files,
                     "download": "/api/builds/%s/%s" % (quote(build_id), quote(fname)),
                 })
-        except Exception:
-            shutil.rmtree(build_dir, ignore_errors=True)
-            raise
-
-        created = datetime.now().astimezone().isoformat(timespec="seconds")
-        manifest = {
-            "id": build_id,
-            "studio_version": VERSION,
-            "created": created,
-            "key": _key_obj(key),
-            "ar_security": ar_security,
-            "verify": do_verify,
-            "container": want_container,
-            "fetched": fetched,
-            "files": files,
-            "zip": "/api/builds/%s/all.zip" % quote(build_id),
-        }
-        if options_map:
-            manifest["options"] = options_map
-        common.write_file(os.path.join(build_dir, "manifest.json"),
-                          json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8"))
-        _build_zip(build_dir, build_id)
-        manifest["zip"] = "/api/builds/%s/all.zip" % quote(build_id)
+            report("package", len(files))
+            manifest = {
+                "id": build_id,
+                "studio_version": VERSION,
+                "created": datetime.now().astimezone().isoformat(timespec="seconds"),
+                "key": _key_obj(key),
+                "ar_security": ar_security,
+                "verify": do_verify,
+                "container": want_container,
+                "fetched": fetched,
+                "files": files,
+                "zip": "/api/builds/%s/all.zip" % quote(build_id),
+            }
+            if options_map:
+                manifest["options"] = options_map
+            common.write_file(os.path.join(build_dir, "manifest.json"),
+                              json.dumps(manifest, ensure_ascii=False, indent=2).encode("utf-8"))
+            _build_zip(build_dir, build_id)
+            if before_publish is not None:
+                report("confirm", len(files))
+                before_publish()
         return manifest
 
 
@@ -908,13 +972,20 @@ def api_builds(builds_dir: str, limit: int = 20) -> list[dict]:
     except OSError:
         return []
     for name in names:
+        if name.startswith("."):
+            continue
         manifest_path = os.path.join(builds_dir, name, "manifest.json")
         if not os.path.isfile(manifest_path):
             continue
         try:
             with open(manifest_path, "r", encoding="utf-8") as fh:
                 manifest = json.load(fh)
-        except (OSError, ValueError):
+                modified = os.fstat(fh.fileno()).st_mtime
+        except (OSError, ValueError, RecursionError):
+            continue
+        if (not isinstance(manifest, dict) or not isinstance(manifest.get("files"), list)
+                or not all(isinstance(item, dict) for item in manifest["files"])
+                or not isinstance(manifest.get("key") or {}, dict)):
             continue
         entries.append({
             "id": manifest.get("id", name),
@@ -931,7 +1002,7 @@ def api_builds(builds_dir: str, limit: int = 20) -> list[dict]:
             ],
             "zip": manifest.get("zip"),
         })
-        entries[-1]["_mtime"] = os.path.getmtime(manifest_path)
+        entries[-1]["_mtime"] = modified
     entries.sort(key=lambda e: e.get("_mtime", 0), reverse=True)
     for entry in entries:
         entry.pop("_mtime", None)
@@ -942,7 +1013,7 @@ _SAFE_ID = set("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_.
 
 
 def _safe_build(builds_dir: str, build_id: str) -> str:
-    if not build_id or any(ch not in _SAFE_ID for ch in build_id) or ".." in build_id:
+    if not build_id or build_id.startswith(".") or any(ch not in _SAFE_ID for ch in build_id) or ".." in build_id:
         raise ApiError("非法的 build id", status=404)
     build_dir = os.path.join(builds_dir, build_id)
     if not os.path.isdir(build_dir):
@@ -953,6 +1024,8 @@ def _safe_build(builds_dir: str, build_id: str) -> str:
 def api_build_file(builds_dir: str, build_id: str, filename: str) -> tuple[str, str]:
     build_dir = _safe_build(builds_dir, build_id)
     filename = os.path.basename(filename)
+    if filename.startswith("."):
+        raise ApiError("文件不存在", status=404)
     if filename in ("all.zip",):
         zip_path = os.path.join(build_dir, "all.zip")
         if not os.path.isfile(zip_path):
@@ -967,7 +1040,7 @@ def api_build_file(builds_dir: str, build_id: str, filename: str) -> tuple[str, 
 # --------------------------------------------------------------------------- #
 # 固件上传
 # --------------------------------------------------------------------------- #
-def api_upload(device_id: str, body: bytes, filename: str = "") -> dict:
+def api_upload(device_id: str, body: bytes, filename: str = "", *, keep_existing: bool = False) -> dict:
     if not device_id:
         raise ApiError("缺少 device 参数")
     if not body:
@@ -981,8 +1054,8 @@ def api_upload(device_id: str, body: bytes, filename: str = "") -> dict:
     if mod is None:
         raise ApiError("未知设备: %s" % device_id)
     info = dict(getattr(mod, "DEVICE", {}) or {})
-    expected = info.get("sha256")
     actual = _sha256(body)
+    expected = _stock_profile(info, actual).get("sha256")
     if expected and actual != expected:
         raise ApiError("固件 sha256 与原版不匹配，已拒绝保存",
                        expected=expected, actual=actual, status=400)
@@ -990,7 +1063,12 @@ def api_upload(device_id: str, body: bytes, filename: str = "") -> dict:
     if not dst:
         raise ApiError("设备模块未声明 image 路径")
     try:
-        fw_fetcher.atomic_write_firmware(dst, body, expected or actual)
+        with fw_fetcher._get_device_lock(device_id):
+            if keep_existing and os.path.exists(dst):
+                if _sha256(common.read_file(dst)) != actual:
+                    raise ApiError("该机型已有另一份缓存，已保留原文件。", status=409)
+            else:
+                fw_fetcher.atomic_write_firmware(dst, body, expected or actual)
     except OSError as exc:
         raise ApiError("写入固件失败: %s" % exc, status=500)
     return {
@@ -1317,6 +1395,52 @@ class Handler(BaseHTTPRequestHandler):
         payload.update(exc.extra)
         self._send_json(payload, exc.status)
 
+    def _generate_response(self, body, builds_dir):
+        """JSON by default. Opt-in progress and the final reply share one connection."""
+        streaming = "application/x-ndjson" in self.headers.get("Accept", "").lower().split(",")
+        started = False
+
+        def emit(item):
+            nonlocal started
+            data = json.dumps(item, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n"
+            if not started:
+                self.close_connection = True
+                self.send_response(200)
+                self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Connection", "close")
+                self._send_security_headers()
+                self.end_headers()
+                started = True
+            self.wfile.write(data)
+            self.wfile.flush()
+
+        def progress(event):
+            emit({"progress": event})
+
+        try:
+            build = api_generate(body, builds_dir, progress=progress if streaming else None,
+                                 before_publish=_require_runtime_access)
+            fetched = build.get("fetched") or []
+            if fetched:
+                self._clear_sim_cache()
+            reply = {"ok": True, "build": build, "fetched": fetched}
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            raise
+        except ApiError as exc:
+            if not started:
+                raise
+            reply = {"ok": False, "error": str(exc), "status": exc.status, **exc.extra}
+        except Exception:
+            if not started:
+                raise
+            traceback.print_exc()
+            reply = {"ok": False, "error": "生成失败，请检查原版文件和输出目录后重试", "status": 500}
+        if streaming:
+            emit(reply)
+        else:
+            self._send_json(reply)
+
     def _send_bytes(self, data: bytes, ctype: str, status: int = 200,
                     filename: str | None = None):
         self.close_connection = True
@@ -1346,8 +1470,11 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             raise ApiError("Content-Length 非法")
+        if length < 0:
+            raise ApiError("Content-Length 非法")
         if length > MAX_BODY:
             raise ApiError("请求体过大", status=413)
+        self._body_read = True
         return self.rfile.read(length) if length else b""
 
     def _read_json(self) -> dict:
@@ -1376,7 +1503,7 @@ class Handler(BaseHTTPRequestHandler):
             self._route_get()
         except ApiError as exc:
             self._send_error_json(exc)
-        except (BrokenPipeError, ConnectionResetError):
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             pass
         except Exception as exc:  # noqa: BLE001
             traceback.print_exc()
@@ -1388,8 +1515,20 @@ class Handler(BaseHTTPRequestHandler):
             self._enforce_local_security(is_mutation=True)
             self._route_post()
         except ApiError as exc:
+            # Finish small rejected requests before closing the socket. On Windows
+            # unread request bytes can reset the connection before a 403 arrives.
+            if exc.status in (403, 503) and not getattr(self, "_body_read", False):
+                length = self.headers.get("Content-Length", "")
+                if length.isascii() and length.isdigit() and len(length) <= 5 and 0 < int(length) <= 8192:
+                    self.connection.settimeout(0.25)
+                    try:
+                        self.rfile.read(int(length))
+                    except OSError:
+                        pass
+                    finally:
+                        self.connection.settimeout(None)
             self._send_error_json(exc)
-        except (BrokenPipeError, ConnectionResetError):
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             pass
         except Exception as exc:  # noqa: BLE001
             traceback.print_exc()
@@ -1402,7 +1541,7 @@ class Handler(BaseHTTPRequestHandler):
             self._route_delete()
         except ApiError as exc:
             self._send_error_json(exc)
-        except (BrokenPipeError, ConnectionResetError):
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             pass
         except Exception as exc:  # noqa: BLE001
             traceback.print_exc()
@@ -1472,6 +1611,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def _dispatch_flasher(self, method: str, path: str, query: dict):
         """统一 G1 / G2 / G3 固件刷写 API 分发。"""
+        # Never cut off progress or cancellation of an in-flight write.
+        monitoring = (method == "GET" and path.startswith("/api/flasher/status/"))
+        cancelling = (method == "POST" and path.startswith("/api/flasher/cancel/"))
+        if not (monitoring or cancelling):
+            _require_runtime_access()
         from flasher.firmware_probe import (
             check_compatibility,
             inspect_firmware,
@@ -1526,10 +1670,10 @@ class Handler(BaseHTTPRequestHandler):
         if method == "POST" and path == "/api/flasher/scan-match":
             from flasher.auto_match import match_connected_device
             body = self._read_json()
-            probe_g3 = bool(body.get("probe", True))
-            force_probe = bool(body.get("force_probe", False))
-            queue_ids = [str(x) for x in (body.get("queue") or []) if x]
-            done_ids = [str(x) for x in (body.get("done") or []) if x]
+            probe_g3 = _bool_flag(body, "probe", True)
+            force_probe = _bool_flag(body, "force_probe", False)
+            queue_ids = _device_queue(body, "queue")
+            done_ids = _device_queue(body, "done")
 
             # 若当前已有刷写任务正在运行，直接返回缓存避免并发争抢 USB 句柄
             active_id = getattr(mgr, "_active_job_id", None)
@@ -1744,6 +1888,9 @@ class Handler(BaseHTTPRequestHandler):
             from flasher.auto_match import map_unified_options, match_connected_device
 
             body = self._read_json()
+            for field in ("device_id", "mode", "usb_device_id", "expected_hardware_key"):
+                if field in body and body[field] is not None and not isinstance(body[field], str):
+                    raise ApiError(f"{field} 必须是字符串")
             device_id = (body.get("device_id") or "").strip()
             mode = (body.get("mode") or "patch").strip().lower()
             if mode not in ("patch", "stock"):
@@ -1753,7 +1900,7 @@ class Handler(BaseHTTPRequestHandler):
             verify = body.get("verify", False)
             force = body.get("force", False)
             dry_run = body.get("dry_run", False)
-            auto_fetch = True if body.get("auto_fetch", True) is None else bool(body.get("auto_fetch", True))
+            auto_fetch = _bool_flag(body, "auto_fetch", True, allow_null=True)
             usb_dev_id = (body.get("usb_device_id") or "").strip()
             expected_hw_key = (body.get("expected_hardware_key") or "").strip()
             user_confirmed = body.get("user_confirmed_model", False)
@@ -1764,8 +1911,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise ApiError(f"{name} 必须是 JSON 对象")
             if unified_cfg:
                 _validate_unified_config(unified_cfg)
-            queue_ids = [str(x) for x in (body.get("queue") or []) if x]
-            done_ids = [str(x) for x in (body.get("done") or []) if x]
+            queue_ids = _device_queue(body, "queue")
+            done_ids = _device_queue(body, "done")
 
             catalog_rows = _device_rows()
             known = {row["id"]: row for row in catalog_rows}
@@ -1831,7 +1978,7 @@ class Handler(BaseHTTPRequestHandler):
                 dev_opts = {**(dev_opts or {}), **explicit_opts}
             src_path = _resolve(info.get("image", ""))
             src = common.read_file(src_path)
-            expected = info.get("sha256")
+            expected = _stock_profile(info, _sha256(src)).get("sha256")
             if expected and _sha256(src) != expected:
                 raise ApiError(f"{device_id} 原版固件 SHA-256 不匹配，已中止刷写")
 
@@ -1981,10 +2128,13 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/api/sim/"):
             self._dispatch_sim("DELETE", path, query, None)
             return
+        if path.startswith(("/api/ble/", "/api/usbc/")):
+            _require_runtime_access()
         if path.startswith("/api/ble/"):
             self._dispatch_ble("DELETE", path, None)
             return
         if path.startswith("/api/key/presets/"):
+            _require_runtime_access()
             pid = path[len("/api/key/presets/"):].strip()
             self._send_json(api_delete_key_preset(pid, builds_dir))
             return
@@ -1999,6 +2149,8 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/api/sim/"):
             self._dispatch_sim("GET", path, query, None)
             return
+        if path.startswith(("/api/ble/", "/api/usbc/")):
+            _require_runtime_access()
         if path.startswith("/api/ble/"):
             self._dispatch_ble("GET", path, None)
             return
@@ -2011,6 +2163,9 @@ class Handler(BaseHTTPRequestHandler):
 
         if path in ("/readme", "/readme/"):
             self._send_static("readme.html")
+            return
+        if path.startswith("/docs/images/"):
+            self._send_readme_image(path[len("/docs/images/"):])
             return
         if path in ("/", "/index.html"):
             self._send_static("index.html")
@@ -2027,6 +2182,12 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/health":
             self._send_json(api_health())
             return
+        if path == "/api/app/ready.svg":
+            self._send_static("favicon.svg")
+            return
+        if path == "/api/access":
+            self._send_json(api_runtime_access())
+            return
         if path == "/api/update/check":
             self._send_json(api_update_check((query.get("force") or ["0"])[0] in ("1", "true", "True")))
             return
@@ -2042,6 +2203,7 @@ class Handler(BaseHTTPRequestHandler):
             })
             return
         if path == "/api/key/presets":
+            _require_runtime_access()
             self._send_json(api_list_key_presets(builds_dir))
             return
         if path == "/api/firmware/status":
@@ -2054,7 +2216,7 @@ class Handler(BaseHTTPRequestHandler):
                 REPO, "android_trigger", "out", "GodoxX3FloatingTrigger-debug.apk"
             )
             gradle_path = os.path.join(REPO, "android_trigger", "app", "build.gradle.kts")
-            app_version = "3.0.0"
+            app_version = getattr(ofs_updater, "CORE_VERSION_ANDROID", "4.4.1")
             if os.path.isfile(gradle_path):
                 try:
                     with open(gradle_path, "r", encoding="utf-8") as _gfh:
@@ -2128,6 +2290,7 @@ class Handler(BaseHTTPRequestHandler):
             })
             return
         if path.startswith("/api/x3-usb/download/"):
+            _require_runtime_access()
             import x3_usb_trigger as _x3usb  # noqa: E402
             model = path[len("/api/x3-usb/download/"):].strip().lower()
             spec = _x3usb.SPECS.get(model)
@@ -2141,9 +2304,11 @@ class Handler(BaseHTTPRequestHandler):
             self._send_bytes(data, "application/octet-stream", 200, fname)
             return
         if path == "/api/builds":
+            _require_runtime_access()
             self._send_json({"ok": True, "builds": api_builds(builds_dir)})
             return
         if path.startswith("/api/builds/"):
+            _require_runtime_access()
             rest = path[len("/api/builds/"):]
             if not rest:
                 raise ApiError("缺少 build id", status=404)
@@ -2174,6 +2339,8 @@ class Handler(BaseHTTPRequestHandler):
             body = self._read_json()
             self._dispatch_sim("POST", path, query, body)
             return
+        if path.startswith(("/api/ble/", "/api/usbc/")):
+            _require_runtime_access()
         if path.startswith("/api/ble/"):
             body = self._read_json()
             self._dispatch_ble("POST", path, body)
@@ -2197,6 +2364,10 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/update/restart":
             self._read_body()
             self._send_json(api_update_restart())
+            return
+        if path == "/api/access/verify":
+            body = self._read_json()
+            self._send_json(api_runtime_authorize(body.get("code")))
             return
         if path == "/api/app/bye":
             self._read_body()
@@ -2238,9 +2409,12 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(payload)
             return
         if path == "/api/key/presets":
+            _require_runtime_access()
             body = self._read_json()
             self._send_json(api_save_key_preset(body, builds_dir))
             return
+        if path in ("/api/firmware/upload", "/api/firmware/fetch"):
+            _require_runtime_access()
         if path == "/api/firmware/fetch":
             body = self._read_json()
             targets = body.get("devices", "missing")
@@ -2249,9 +2423,8 @@ class Handler(BaseHTTPRequestHandler):
             if targets not in ("missing", "all"):
                 if not isinstance(targets, list) or not targets:
                     raise ApiError("devices 必须是设备 ID 列表、\"missing\" 或 \"all\"", status=400)
-            force = bool(body.get("force", False))
-            raw_cf = body.get("crawl_fallback", True)
-            crawl_fallback = True if raw_cf is None else bool(raw_cf)
+            force = _bool_flag(body, "force", False)
+            crawl_fallback = _bool_flag(body, "crawl_fallback", True, allow_null=True)
             try:
                 result = fw_fetcher.fetch_devices(
                     targets,
@@ -2267,19 +2440,24 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/firmware/upload":
             body = self._read_body()
             filename = self.headers.get("X-Filename", "")
-            res = api_upload(dev, body, filename)
+            res = api_upload(dev, body, filename, keep_existing=query.get("keep_existing") == ["1"])
             self._clear_sim_cache()
             self._send_json(res)
             return
         if path == "/api/generate":
-            body = self._read_json()
-            build = api_generate(body, builds_dir)
-            fetched = build.get("fetched") or []
-            if fetched:
-                self._clear_sim_cache()
-            self._send_json({"ok": True, "build": build, "fetched": fetched})
+            _require_runtime_access()
+            self._generate_response(self._read_json(), builds_dir)
             return
         raise ApiError("未知接口: %s" % path, status=404)
+
+    def _send_readme_image(self, relpath: str):
+        root = os.path.realpath(os.path.join(_BUNDLE_ROOT, "docs", "images"))
+        full = os.path.realpath(os.path.join(root, relpath))
+        if (not full.startswith(root + os.sep) or not full.endswith((".png", ".jpg", ".svg"))
+                or not os.path.isfile(full)):
+            raise ApiError("说明图片不存在", status=404)
+        with open(full, "rb") as fh:
+            self._send_bytes(fh.read(), mimetypes_guess(full)[0])
 
     def _send_static(self, relpath: str, optional: bool = False):
         relpath = relpath.lstrip("/")
@@ -2504,6 +2682,38 @@ def main(argv=None) -> int:
     finally:
         httpd.server_close()
     return 0
+
+
+def api_runtime_access() -> dict:
+    if ofs_updater is None:
+        return {"ok": False, "authorized": False, "message": "授权模块不可用"}
+    return ofs_updater.access_status(REPO)
+
+
+def api_runtime_authorize(code: str) -> dict:
+    if ofs_updater is None:
+        raise ApiError("授权模块不可用", status=503)
+    if not isinstance(code, str) or not code.strip() or len(code) > 64:
+        raise ApiError("请输入有效授权码")
+    try:
+        result = ofs_updater.authorize_access(code, "windows", REPO)
+    except ofs_updater.AccessUnavailable as exc:
+        raise ApiError(str(exc), status=503, unavailable=True) from exc
+    except ValueError as exc:
+        raise ApiError(str(exc), status=403) from exc
+    return {"ok": True, "authorized": True, "epoch": result["epoch"], "open": True,
+            "qq_group": result.get("qq_group") or "546820728"}
+
+
+def _require_runtime_access() -> None:
+    if ofs_updater is None:
+        raise ApiError("授权模块不可用", status=503, access_required=True, unavailable=True)
+    try:
+        allowed = ofs_updater.access_allowed(REPO, raise_unavailable=True)
+    except ofs_updater.AccessUnavailable as exc:
+        raise ApiError(str(exc), status=503, access_required=True, unavailable=True) from exc
+    if not allowed:
+        raise ApiError("请先联网验证本轮 QQ 群授权码", status=403, access_required=True)
 
 
 if __name__ == "__main__":

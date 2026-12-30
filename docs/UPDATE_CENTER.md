@@ -26,10 +26,38 @@
 | 上传/回滚 Core 安装包（EXE/APK） | ✅ | ❌ |
 | 回滚内容包 | ✅ | ❌ |
 | 创建/停用/重置/删除更新者账号 | ✅ | ❌ |
+| 开放、关闭与更换软件授权码 | ✅ | ❌ |
 
 - 管理员登录使用 `/opt/zero-studio/.env` 中的 `ADMIN_USER / ADMIN_PASSWORD`（与控制台一致）。
 - 更新者账号只保存在更新中心 SQLite（`openflash.db`），密码使用 PBKDF2-HMAC-SHA256 加盐存储。
 - 所有发布/回滚/账号/同步操作写入 `audit` 审计表。
+
+### 固件工坊的授权码
+
+Windows Studio、随 EXE 启动的刷机命令和 Android 一体版固件工坊使用同一轮授权。客户端各自保存凭据。切换平台或清除应用数据后要重新验证。软件授权码与写入灯内的 KEY、AR 密钥互相独立。
+
+| 管理员操作 | 新用户 | 已验证的设备 |
+| --- | --- | --- |
+| 首次开放或关闭后再开放 | 用新码验证 | 上一轮凭据失效 |
+| 已开放时再次点开放 | 原码有效，不重复生成 | 本轮凭据继续有效 |
+| 关闭新授权 | 暂停验证 | 本轮凭据继续有效 |
+| 更换授权码 | 仅新码有效 | 下一次受保护操作前需重新验证 |
+
+管理员在更新中心操作。新码只在生成时返回一次，数据库保留校验值，审计记录只写轮次。丢失后需要换码。网页提交 `expected_epoch` 以防两个窗口同时换码。收到 HTTP 409 后先刷新轮次再决定是否继续。升级管理员会话格式后需重新登录。退出、停用账号或修改密码会让相应的旧会话失效。
+
+授权服务的接口前缀是 `/openflash`。
+
+| 方法 | 路径 | 用途 |
+| --- | --- | --- |
+| GET | `/api/v1/access/status` | 读取开放状态、是否设码、群号和轮次 |
+| POST | `/api/v1/access/verify` | 提交 `platform`、`client_id` 和 `code`，获取本客户端凭据 |
+| POST | `/api/v1/access/check` | 用 `platform`、`client_id` 和 `token` 查询 `authorized` |
+| GET | `/api/admin/access` | 管理员查看状态 |
+| POST | `/api/admin/access/open`、`close`、`rotate` | 管理员开放、关闭或换码 |
+
+连续输错 12 次后，同一来源在 60 秒窗口内再次验证会收到 HTTP 429。已登录管理员和已有凭据的检查不受这项限制。工坊区分错误码或过期凭据与网络故障。断网时保留已有凭据，暂停新操作。已开始的刷写仍能查询或取消。导出对话框打开期间更换授权码，写文件前也要重新确认。
+
+更新时先确认服务端已提供上述接口，再部署应用。不应把真实授权码、凭据或管理会话写进构建脚本、示例、日志或发布包。
 
 ## 三、发布流程
 
@@ -70,7 +98,7 @@
 - 当前对外仅分发按用户安装版；便携构建只保留用于开发/应急，不再在官网或 GitHub Release 提供。
 - 安装脚本：`installer/OpenFlashStudio.iss`；构建：`ISCC.exe installer\OpenFlashStudio.iss`。
 
-### APK（Android v4.4.0）
+### APK（Android）
 - `OpenFlashApplication` 启动时启用已安装内容包；`MainActivity` / `FlashStudioActivity` 触发后台更新检查。
 - 自动下载/验签/安装内容包（Toast 提示重启 App 生效）。
 - 展示更新公告；新 APK 可用时弹窗「下载并安装」→ 下载后校验 SHA/清单签名 → 系统安装器覆盖安装（沿用现有签名；Android 需用户允许「安装未知应用」）。
@@ -142,7 +170,7 @@ python openflash_update.py --platform windows --core 9.1.2-r5 --check
 /opt/zero-studio/.venv/bin/python /opt/zero-studio/apps/openflash-update/github_sync.py --once
 ```
 
-- 本轮已验证：管理员/更新者登录与权限、公告发布、内容上传/发布、Core 上传/回滚、GitHub 自动同步、EXE 安装/启动/更新检查/内容包安装、APK 构建与更新客户端、公网下载与签名校验。
+- 早期部署记录包括管理员和更新者登录、公告发布、内容上传与发布、Core 上传与回滚、GitHub 同步、EXE 安装和 APK 更新。当前分支的[本地验收记录](OpenFlash-功能验收-20261231.md)单独列出测试环境、覆盖范围和未验证项目。未向生产服务发布本地改动。
 
 ## 九、G1 驱动与 V860II 刷机
 

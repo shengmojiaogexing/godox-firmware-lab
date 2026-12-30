@@ -17,6 +17,7 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
+from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STUDIO = os.path.dirname(HERE)
@@ -96,6 +97,29 @@ class SimRadioModeTest(unittest.TestCase):
 class SimLazyInitTest(unittest.TestCase):
     """独立验证：未请求 /api/sim/* 时 sim_manager 保持 None（零启动成本）。"""
 
+    def test_separate_data_dir_and_replaced_stock(self):
+        import hashlib
+        from pathlib import Path
+        from types import SimpleNamespace
+        from sim.firmware_store import FirmwareStore, kp_devices
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(kp_devices, "ROOT", tmp):
+            image = Path(tmp, "devices", "fixture.bin")
+            image.parent.mkdir()
+            first, second = b"primary", b"alternate"
+            meta = {"image": "devices/fixture.bin", "sha256": hashlib.sha256(first).hexdigest(),
+                    "alternate_sha256": hashlib.sha256(second).hexdigest()}
+            module = SimpleNamespace(DEVICE=meta, apply=lambda raw, key: (raw + b"!", []))
+            store = FirmwareStore()
+            with patch.object(store, "get_module", return_value=module):
+                for data in (first, second):
+                    image.write_bytes(data)
+                    self.assertEqual(store.get_image("fixture")[0], data + b"!")
+                image.write_bytes(b"broken")
+                self.assertIsNone(store.get_image("fixture")[0])
+                image.unlink()
+                self.assertIsNone(store.get_original("fixture"))
+
     def test_lazy_init_zero_overhead(self):
         bdir = tempfile.mkdtemp(prefix="studio-sim-lazy-")
         httpd = studio_server.make_server("127.0.0.1", 0, bdir)
@@ -125,6 +149,9 @@ class SimLazyInitTest(unittest.TestCase):
 class SimApiFullTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        # 这组模拟器测试覆盖已授权后的工作流，授权闸门单独在 test_access 中验证。
+        cls._access_patch = patch.object(studio_server.ofs_updater, "access_allowed", return_value=True)
+        cls._access_patch.start()
         cls.builds_dir = tempfile.mkdtemp(prefix="studio-sim-test-")
         cls.httpd = studio_server.make_server("127.0.0.1", 0, cls.builds_dir)
         cls.port = cls.httpd.server_address[1]
@@ -136,6 +163,7 @@ class SimApiFullTest(unittest.TestCase):
         cls.httpd.shutdown()
         cls.httpd.server_close()
         shutil.rmtree(cls.builds_dir, ignore_errors=True)
+        cls._access_patch.stop()
 
     # ------------------------------------------------------------ 1. catalog
     def test_01_catalog_14_devices_and_channels(self):
@@ -1000,8 +1028,8 @@ class SimApiFullTest(unittest.TestCase):
         # 4) /api/firmware/status + /api/ble/* + /api/usbc/* 联调
         st, fws, _, _ = http_req(self.port, "/api/firmware/status")
         self.assertEqual(st, 200)
-        self.assertEqual(fws["total"], 125)
-        self.assertEqual(fws["fetchable"], 122)
+        self.assertEqual(fws["total"], 127)
+        self.assertEqual(fws["fetchable"], 124)
         st, bl, _, _ = http_req(
             self.port, "/api/ble/lights", "POST",
             {"name": "UL60Bi", "brand": "godox_mesh", "group": "A", "position": "key", "dim": 80, "cct": 5600, "flash_mode": True},

@@ -132,3 +132,10 @@ devices/*/scratch/
 
 # ---------- 本地临时工作目录 ----------
 work/
+
+# 软件授权凭据仅留在本机
+/openflash/access.json*
+*.keystore
+*.jks
+*.p12
+*.pfx

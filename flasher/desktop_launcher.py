@@ -135,6 +135,32 @@ def _open_desktop_window(url: str, data_dir: str) -> bool:
     return False
 
 
+def _check_package(bundle_root: str) -> int:
+    """Exercise native dependencies in the actual bootloader, without USB, BLE or network I/O."""
+    import bleak  # noqa: F401
+    import serial.tools.list_ports  # noqa: F401
+    if sys.platform == "win32":
+        from bleak.backends.winrt.client import BleakClientWinRT  # noqa: F401
+        from bleak.backends.winrt.scanner import BleakScannerWinRT  # noqa: F401
+    from capstone import Cs, CS_ARCH_ARM, CS_MODE_THUMB
+    from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_MODE_MCLASS
+    from unicorn.arm_const import UC_ARM_REG_R0
+    import devices
+
+    code = bytes.fromhex("2a20")  # movs r0, #42
+    cpu = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
+    cpu.mem_map(0x1000, 0x1000)
+    cpu.mem_write(0x1000, code)
+    cpu.emu_start(0x1001, 0x1002, count=1)
+    if cpu.reg_read(UC_ARM_REG_R0) != 42 or not list(Cs(CS_ARCH_ARM, CS_MODE_THUMB).disasm(code, 0x1000)):
+        return 2
+    if not devices.DEVICE_IDS or len(devices.list_devices()) != len(devices.DEVICE_IDS):
+        return 3
+    required = ("studio/static/index.html", "studio/official_sources.json", "README.md",
+                "devices/x3c/emu/machine.py", "devices/ad200pro/sim/machine.py", "devices/ad100pro/emu/core.py")
+    return 0 if all(os.path.isfile(os.path.join(bundle_root, path)) for path in required) else 4
+
+
 def main(argv: list[str] | None = None) -> int:
     _ensure_std_streams()
     args = list(sys.argv[1:] if argv is None else argv)
@@ -150,17 +176,31 @@ def main(argv: list[str] | None = None) -> int:
         if p not in sys.path:
             sys.path.insert(0, p)
 
+    if args == ["--check-package"]:
+        return _check_package(bundle_root)
+
     # 启用已安装的固件内容包（必须在导入 keypatch / server 之前）
     try:
         import openflash_update as _ofs_updater
-        _ofs_updater.activate_content()
+        if not _ofs_updater.checkout_supersedes_pack(data_dir):
+            _ofs_updater.activate_content(data_dir)
     except Exception:  # noqa: BLE001
         pass
 
     # 支持命令行直调模式（OpenFlashStudio.exe --cli scan / flash ...）
     if args and args[0] == "--cli":
         from flasher.godox_flash import main as cli_main
-        return cli_main(args[1:])
+        def check_access():
+            try:
+                import openflash_update
+                if not openflash_update.access_allowed(data_dir, "windows", raise_unavailable=True):
+                    print("请先在 OpenFlash Studio 桌面窗口完成授权。", file=sys.stderr)
+                    return False
+            except (ImportError, OSError, ValueError):
+                print("无法确认授权，请联网后重试。", file=sys.stderr)
+                return False
+            return True
+        return cli_main(args[1:], authorize=check_access)
 
     # 支持无头测试模式（--port 0 --no-open）用于自动化验收
     port = 0
@@ -239,6 +279,13 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     try:
+        if sys.platform == "win32" and getattr(sys, "frozen", False) and not getattr(sys, "_openflash_host", False):
+            # Keep the extraction directory alive for the entire Studio process.
+            bundle = sys._MEIPASS
+            raise SystemExit(subprocess.call([
+                os.path.join(bundle, "pythonw.exe"), "-I", "-S", "-B",
+                os.path.join(bundle, "windows_runtime.py"), sys.executable, *sys.argv[1:],
+            ], creationflags=subprocess.CREATE_NO_WINDOW))
         raise SystemExit(main())
     except SystemExit:
         raise
@@ -249,7 +296,7 @@ if __name__ == "__main__":
                 fh.write(traceback.format_exc())
         except OSError:
             pass
-        if sys.platform == "win32":
+        if sys.platform == "win32" and "--check-package" not in sys.argv:
             try:
                 import ctypes
                 ctypes.windll.user32.MessageBoxW(

@@ -56,7 +56,7 @@ if _KEYPATCH_DIR not in sys.path:
 import antireplay  # noqa: E402
 import common  # noqa: E402
 import fri  # noqa: E402
-from families import avr_direct, hss_avr, shoot_avr  # noqa: E402
+from families import avr_direct, hss_avr, shoot_avr, v860ii_ttl  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -626,13 +626,15 @@ def make_device_info(spec: dict) -> dict:
         info["notes"] = "【高危警告：仅限 G1 老主板，G3 新主板请改选 AD600BM (G3)】" + notes
     elif dev_id == "v860iin":
         info["danger_warning"] = (
-            "主板版本提示：本 .fri 补丁仅适用于 Godox G1 老主板（ATxmega）。"
+            "本补丁仅适用于 V860II-N 的 G1 主板（ATxmega），原厂文件为 V1.9 .fri。"
             "若你的 V860II-N 为 G3 新主板（STM32F0 / V2.0 .bin 固件），请改选「Godox V860II-N (G3)」(v860iin_g3)，切勿跨代混刷。"
         )
     elif dev_id == "ad600":
         info["danger_warning"] = (
             "刷写前请务必确认 Godox G1 能正常识别设备；若 G1 无法识别（仅 G3 连接），请勿强行刷写。"
         )
+    if dev_id in v860ii_ttl.G1:
+        info["notes"] += " 离机 TTL 试闪与主闪分开处理，精细测光不会重复应用原厂补偿。"
     if spec["kind"] == "flash":
         info["options"] = [
             {
@@ -3533,6 +3535,8 @@ def _emit_famb_flash_ext(
     if fe["rf_reg"] != 18:
         raise ValueError("unexpected AVR radio group register")
     entry = avr_direct.rx_code(spec, pool, use_ar, patches)
+    if spec["id"] in v860ii_ttl.G1:
+        entry = v860ii_ttl.g1_context(spec, pool, patches, use_ar, use_1024, use_11, entry)
     patches.append(avr_direct.group_patch(spec, ext_gr, entry))
 
     # 9) 9 款非Canon机型 (is_8ev=False) 修复 2.4G RF disp_arr 原版 8-step 取整 BUG -> 精确 6-step 向上取整！
@@ -3542,6 +3546,11 @@ def _emit_famb_flash_ext(
         d_lo, d_hi = _avr_neg16(ps["disp_arr"])
         arnd = _AvrAsm(ri["addr"])
         arnd.emit(_avr_ldi(25, 0))
+        # BC FF disables a group. The EEPROM decoder passes FF through.
+        # The 8-bit multiples of six wrap after FC and can never reach FF.
+        # Keep the power sentinel, but use the stock display value (zero).
+        arnd.emit(_avr_cpi(24, 0xFD))
+        arnd.brcc("r6_done")
         arnd.label("r6_lp")
         arnd.emit(_avr_cp(25, 24))
         arnd.brcc("r6_done")
@@ -3717,7 +3726,7 @@ def _collect_flash_power_patches(
         k_bc = ((w_bc >> 4) & 0xF0) | (w_bc & 0xF)
         assert (w_bc & 0xF0F0) == 0x30A0
         if spec["id"] in avr_direct.RX:
-            bss_ext = avr_direct.saved_profile(spec, use_ar) - ps["od11_flag"] + 1
+            bss_ext = avr_direct.bss_end(spec, use_ar) - ps["od11_flag"]
         new_sum = k_bc + bss_ext
         patches.append((
             bc["addr"], orig_bc, _avr_cpi(26, new_sum & 0xFF),
@@ -3862,8 +3871,9 @@ def _collect_flash_power_patches(
             avr_direct.flash_tx(spec, use_ar, pool, patches)
             shoot_avr.radio(spec, use_ar, pool, patches)
 
-    if use_1024:
+    if use_1024 and spec["id"] not in v860ii_ttl.G1:
         patches.extend(hss_avr.patches(spec))
+    patches.extend(v860ii_ttl.g1_patches(spec))
 
     patches = pool.allocs + patches
     patches.sort(key=lambda item: item[0])
@@ -4941,6 +4951,7 @@ class AvrEmu:
         self.v = 0
         self.h = 0
         self.t = 0
+        self.i = 0
         self.rampz = 0
         self.eind = 0
         self.io = bytearray(64)
@@ -4979,7 +4990,7 @@ class AvrEmu:
     def _sreg(self) -> int:
         return (
             self.c | (self.z << 1) | (self.n << 2) | (self.v << 3)
-            | (self._s_flag() << 4) | (self.h << 5) | (self.t << 6)
+            | (self._s_flag() << 4) | (self.h << 5) | (self.t << 6) | (self.i << 7)
         )
 
     def _set_sreg(self, val: int) -> None:
@@ -4989,6 +5000,7 @@ class AvrEmu:
         self.v = (val >> 3) & 1
         self.h = (val >> 5) & 1
         self.t = (val >> 6) & 1
+        self.i = (val >> 7) & 1
 
     def _set_sub_flags(self, a: int, b: int, r: int, carry_in: int = 0, propagate_z: bool = False) -> None:
         r8 = r & 0xFF
@@ -5289,6 +5301,7 @@ class AvrEmu:
                 elif b == 3: self.v = val
                 elif b == 5: self.h = val
                 elif b == 6: self.t = val
+                elif b == 7: self.i = val
             elif (w & 0xFE0F) == 0x9400:  # com Rd
                 d = (w >> 4) & 0x1F
                 regs[d] = (~regs[d]) & 0xFF
@@ -5421,7 +5434,7 @@ class AvrEmu:
             elif (w & 0xF800) == 0xF000:  # BRBS / BRBC
                 s = w & 7
                 k = self._s7((w >> 3) & 0x7F)
-                bit = (self.c, self.z, self.n, self.v, self._s_flag(), self.h, self.t, 0)[s]
+                bit = (self.c, self.z, self.n, self.v, self._s_flag(), self.h, self.t, self.i)[s]
                 cond = (bit == 0) if (w & 0x0400) else (bit == 1)
                 if cond:
                     next_pc = self.pc + 2 + k * 2
@@ -6554,7 +6567,7 @@ def _verify_famb_ext(
     # 1) __do_clear_bss 清零全部扩展字节（含跨页 bss_hi！）
     od_flag = ps["od11_flag"]
     shot = shoot_avr.flag(spec, use_ar)
-    bss_ext = avr_direct.saved_profile(spec, use_ar) - od_flag + 1
+    bss_ext = avr_direct.bss_end(spec, use_ar) - od_flag
     bc = ps["bss_cpi"]["addr"]
     bh = ps["bss_hi"]["addr"]
     eb = AvrEmu(payload)
@@ -6856,11 +6869,13 @@ def _verify_famb_ext(
     # 9 款 is_8ev=False 2.4G RF disp_arr 6-step 向上取整修复验证
     if fe.get("rf_disp_round"):
         ri = fe["rf_disp_round"]
-        for p_in, want_d in ((0x00, 0x00), (0x02, 0x06), (0x06, 0x06), (0x30, 0x30), (0x32, 0x36), (0x36, 0x36), (0x3C, 0x3C)):
+        for p_in in range(256):
+            want_d = (p_in + 5) // 6 * 6 if p_in <= 252 else 0
             er = AvrEmu(payload, stubs={ri["exit"]: lambda e: "stop"})
             er.regs[24] = p_in
             er._set16(ri["idx_reg"], 1)
-            if not er.run(ri["addr"], max_insns=100) or er.sram[ps["disp_arr"] + 1] != want_d:
+            er.sram[ps["disp_arr"] + 1] = 0xA5
+            if not er.run(ri["addr"], max_insns=200) or er.sram[ps["disp_arr"] + 1] != want_d:
                 ok_mtx = False; break
     results.append((ok_mtx, "Family B Master TX 拨盘 + enc_eep(1.1/1=0xFE) + 2.4G RF disp_arr 6-step 精确取整"))
 
@@ -6928,7 +6943,7 @@ def _verify_flash_ext(
     od_flag = ps["od11_flag"]
     bss_ext = ar["bss_total_ext"] if (use_ar and ar and ar.get("bss_total_ext")) else 4
     if spec["id"] in avr_direct.RX:
-        bss_ext = avr_direct.saved_profile(spec, use_ar) - od_flag + 1
+        bss_ext = avr_direct.bss_end(spec, use_ar) - od_flag
     eb = AvrEmu(payload)
     for a in range(od_flag, od_flag + bss_ext):
         eb.sram[a] = 0xA5
@@ -7242,6 +7257,9 @@ def verify_spec(
     ))
 
     results.extend(avr_direct.verify(spec, payload, opts))
+    if spec["id"] in v860ii_ttl.G1:
+        from . import v860ii_check
+        results.append(v860ii_check.verify(v860ii_check.AVR(spec, payload)))
 
     # 4) AvrEmu 真机码执行 —— 补丁版 KEY-ON / KEY-OFF
     key_on = spec["key_on_val"]

@@ -20,7 +20,7 @@ let timer, saved;
 const gets = [];
 const replies = [];
 const ui = vm.createContext({
-  state: { flasher }, $: () => toggle,
+  state: { flasher, access: { allowed: true } }, $: () => toggle,
   cancelFlasherCountdown: noop, updateFlasherWatchPill: noop,
   renderFlasherJob: noop, renderFlasherQueue: noop, renderFlasherDevices: noop,
   renderFlasherCompatibility: noop, toast: noop, deviceById: () => null,

@@ -43,7 +43,6 @@ for path in (STUDIO, KEYPATCH):
 
 import server as studio_server  # noqa: E402
 
-
 def request(port, path, method="GET", data=None, headers=None, timeout=60):
     """返回 (status, body_bytes, headers)。"""
     url = "http://127.0.0.1:%d%s" % (port, path)
@@ -98,6 +97,27 @@ class ExportValidationTest(unittest.TestCase):
             patcher = mock.patch.object(studio_server, name, return_value=result)
             patcher.start()
             self.addCleanup(patcher.stop)
+
+    def test_generate_rejects_non_boolean_controls_before_fetch_or_write(self):
+        for field in ("verify", "container", "auto_fetch"):
+            for malformed in ("false", "0", 0, 1, {}, []):
+                with self.subTest(field=field, malformed=malformed):
+                    with self.assertRaisesRegex(studio_server.ApiError, field):
+                        studio_server.api_generate({**self.payload, field: malformed}, str(self.root))
+        self.assertEqual([p.name for p in self.root.iterdir()], ["original.bin"])
+
+    def test_identify_import_never_overwrites_another_cached_revision(self):
+        src = Path(self.info["image"])
+        stock = src.read_bytes()
+        other = b"other" * 12
+        self.info.update(sha256=studio_server._sha256(stock), alternate_sha256=studio_server._sha256(other))
+        self.assertTrue(studio_server.api_upload("test", stock, keep_existing=True)["ok"])
+        with self.assertRaises(studio_server.ApiError) as conflict:
+            studio_server.api_upload("test", other, keep_existing=True)
+        self.assertEqual(conflict.exception.status, 409)
+        self.assertEqual(src.read_bytes(), stock)
+        with self.assertRaises(studio_server.ApiError):
+            studio_server.api_upload("test", b"unknown", keep_existing=True)
 
     def test_invalid_options_never_retry_with_defaults(self):
         calls = []
@@ -239,6 +259,45 @@ class ExportValidationTest(unittest.TestCase):
                 studio_server.api_generate(self.payload, str(self.root))
             self.assertFalse(any(p.is_dir() for p in self.root.iterdir()))
 
+    def test_build_stays_private_until_packaged_and_authorized(self):
+        previous = studio_server.api_generate(self.payload, str(self.root))
+        old_dir = self.root / previous["id"]
+        old_zip = (old_dir / "all.zip").read_bytes()
+        events = []
+
+        def deny():
+            self.assertEqual([row["id"] for row in studio_server.api_builds(str(self.root))], [previous["id"]])
+            staging, = self.root.glob(".generating-*")
+            self.assertTrue((staging / "all.zip").is_file())
+            with self.assertRaises(studio_server.ApiError):
+                studio_server.api_build_file(str(self.root), staging.name, "all.zip")
+            raise studio_server.ApiError("authorization changed", status=403)
+
+        with self.assertRaisesRegex(studio_server.ApiError, "authorization changed"):
+            studio_server.api_generate(self.payload, str(self.root), progress=events.append, before_publish=deny)
+        self.assertEqual([event["phase"] for event in events], ["queued", "patch", "verify", "package", "confirm"])
+        self.assertEqual([event["complete"] for event in events], [0, 0, 0, 1, 1])
+        self.assertTrue(all(set(event) == {"phase", "complete", "total", "device"} for event in events))
+        with mock.patch.object(zipfile.ZipFile, "write", side_effect=OSError("disk full")):
+            with self.assertRaisesRegex(OSError, "disk full"):
+                studio_server.api_generate(self.payload, str(self.root))
+            with self.assertRaisesRegex(OSError, "disk full"):
+                studio_server._build_zip(str(old_dir), previous["id"])
+        self.assertEqual([path for path in self.root.iterdir() if path.is_dir()], [old_dir])
+        self.assertEqual((old_dir / "all.zip").read_bytes(), old_zip)
+        self.assertFalse(list(old_dir.glob(".packing-*")))
+        with zipfile.ZipFile(old_dir / "all.zip") as archive:
+            self.assertIsNone(archive.testzip())
+            self.assertEqual(len(archive.namelist()), 2)
+
+    def test_damaged_history_entry_does_not_hide_other_builds(self):
+        good = studio_server.api_generate(self.payload, str(self.root))
+        for i, item in enumerate([None, [], {"files": "bad"}, {"files": [None]}, {"files": [], "key": "?"}]):
+            bad_dir = self.root / f"bad-{i}"
+            bad_dir.mkdir()
+            (bad_dir / "manifest.json").write_text(json.dumps(item), encoding="utf-8")
+        self.assertEqual([row["id"] for row in studio_server.api_builds(str(self.root))], [good["id"]])
+
     def test_replacing_same_size_file_with_preserved_time_invalidates_cache(self):
         def replace(path, data):
             stamp = path.stat().st_mtime_ns
@@ -265,7 +324,14 @@ class ExportValidationTest(unittest.TestCase):
             replace(source, b'{"test":{"version":"2"}}')
             self.assertEqual(fetcher.get_sources()["test"]["version"], "2")
 
-    @unittest.skipIf(os.name == "nt", "Windows 创建符号链接需要额外权限")
+    def _test_link(self, link, target):
+        try:
+            link.symlink_to(target)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) == 1314:
+                self.skipTest("当前 Windows 用户无权创建符号链接")
+            raise
+
     def test_fetch_checks_both_the_read_and_replacement_paths(self):
         fetcher = studio_server.fw_fetcher
         devices = self.root / "devices"
@@ -274,7 +340,7 @@ class ExportValidationTest(unittest.TestCase):
         original.write_bytes(b"original")
         with mock.patch.object(fetcher, "REPO", str(self.root)):
             local = devices / "image.bin"
-            local.symlink_to(original)
+            self._test_link(local, original)
             self.assertEqual(Path(fetcher._safe_target_path(str(local), "image.bin")), local.resolve().parent / local.name)
             outside = self.root / "other.bin"
             outside.symlink_to(original)
@@ -288,7 +354,7 @@ class ExportValidationTest(unittest.TestCase):
         original = Path(self.info["image"])
         original.chmod(0o444)
         link = self.root / "linked.bin"
-        link.symlink_to(original)
+        self._test_link(link, original)
         self.info["image"] = str(link)
         data = b"new image"
         self.info["sha256"] = studio_server.common.sha256_hex(data)
@@ -308,6 +374,9 @@ class ExportValidationTest(unittest.TestCase):
 class StudioApiTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        access = patch.object(studio_server.ofs_updater, "access_allowed", return_value=True)
+        access.start()
+        cls.addClassCleanup(access.stop)
         cls.builds_dir = tempfile.mkdtemp(prefix="studio-test-builds-")
         cls.httpd = studio_server.make_server("127.0.0.1", 0, cls.builds_dir)
         cls.port = cls.httpd.server_address[1]
@@ -411,8 +480,11 @@ class StudioApiTest(unittest.TestCase):
 
     def test_repack_preserves_embedded_model_and_rejects_bad_md5(self):
         from flasher.firmware_probe import pack_g3_v2_container
-        packed = pack_g3_v2_container(b"firmware", "iT30ProSiT30SV480S_V1.07.bin")
-        for data, expected_status in ((packed, 200), (b"\xff" + packed[1:], 400)):
+        name = "iT30ProSiT30SV480S_V1.07.bin"
+        body = bytes.fromhex("0000022001010008") + bytes(2040)
+        packed = pack_g3_v2_container(body, name)
+        for data, expected_status in ((packed, 200), (b"\xff" + packed[1:], 400),
+                                      (pack_g3_v2_container(b"firmware", name), 400)):
             status, inspected, _, _ = jrequest(
                 self.port, "/api/flasher/inspect", "POST", data=data,
                 headers={"Content-Type": "application/octet-stream", "X-Filename": "renamed.bin"})
@@ -506,7 +578,9 @@ class StudioApiTest(unittest.TestCase):
                         self.assertIn("主控 Gr 滑动选组", features[title])
                 if model in self.V100_GR:
                     self.assertIn("无需开启 Gr", features["TTL 发射"])
-                raw = studio_server._load_device(model).DEVICE.get("options", [])
+                device = studio_server._load_device(model).DEVICE
+                profile = studio_server._stock_profile(device, row["original_sha256"])
+                raw = profile.get("options", [])
                 opts = row.get("options", [])
                 self.assertEqual(controls(opts), json.loads(json.dumps(controls(raw))))
                 for opt in opts:
@@ -520,6 +594,46 @@ class StudioApiTest(unittest.TestCase):
                             self.assertIn("标准原版协议", desc)
                 text = json.dumps(row, ensure_ascii=False)
                 self.assertNotRegex(text, r"TTL协议|TTL Proto|仅 X3 / X3 Pro|独立 TTL 收发选择|Godox原版协议")
+
+    def test_ad100proii_card_describes_the_menu_not_full_ar(self):
+        row = self.devices["ad100proii"]
+        features = row["feature_summary"]["added_features"]
+        names = [feature["name"] for feature in features]
+        text = json.dumps(features, ensure_ascii=False)
+        self.assertEqual(row["contributor"], "Eiranya")
+        self.assertIn("第 14 项 KEY 三态菜单", names)
+        self.assertIn("抗重放尚未启用", text)
+        self.assertIn("1/1024", text)
+        self.assertIn("1.1/1", text)
+        self.assertNotRegex(text, r"三层纵深抗重放|1/8192|1\.3/1")
+        self.assertNotIn("AR（抗重放）", row["usage"]["on"])
+
+    def test_ad100proii_legacy_pack_keeps_options_and_corrects_ar_hint(self):
+        device = studio_server._load_device("ad100proii").DEVICE
+        legacy = dict(device, usage=dict(device["usage"], on="ON 或 AR（抗重放）", toggle="滚动码待接入"),
+                      notes="刷入后只有打过同样密钥的引闪器能引闪本灯。")
+        with patch.object(studio_server, "_device_ids", return_value=["ad100proii"]), \
+                patch.object(studio_server, "_load_device", return_value=SimpleNamespace(DEVICE=legacy)):
+            row, = studio_server._device_rows()
+        for text in (row["notes"], row["usage"]["on"], row["usage"]["toggle"]):
+            self.assertIn("抗重放尚未启用", text)
+        self.assertEqual(row["options"], device["options"])
+        self.assertEqual(legacy["usage"]["on"], "ON 或 AR（抗重放）")
+
+    def test_x3pron_card_selects_stock_revision(self):
+        device = studio_server._load_device("x3pron").DEVICE
+        early, current = device["sha256"], device["alternate_sha256"]
+        for digest, selected, enabled in ((early, early, True), (current, current, False), (None, current, False)):
+            with self.subTest(digest=digest), patch.object(studio_server, "_device_ids", return_value=["x3pron"]), \
+                    patch.object(studio_server, "_cached_file_sha256", return_value=(bool(digest), 0, digest)):
+                row, = studio_server._device_rows()
+                opt = next(o for o in row["options"] if o["id"] == "native_ttl")
+                self.assertEqual(row["original_sha256"], selected)
+                self.assertIs(opt["default"], enabled)
+                self.assertEqual(row["firmware"]["matches"], bool(digest))
+                self.assertEqual("请勿开启" in opt["desc"], not enabled)
+                feature = next(f for f in row["feature_summary"]["added_features"] if f["name"] == "TTL 发射")
+                self.assertEqual(feature["effect"], opt["desc"])
 
     def test_ttl_legacy_content_display_is_non_mutating(self):
         device = {
@@ -1045,15 +1159,13 @@ class StudioApiTest(unittest.TestCase):
             self.assertIn("sha256", parsed_bad["error"])
             self.assertIn("expected", parsed_bad)
 
-    def test_upload_readonly_firmware_posix(self):
-        """POSIX：目标固件为只读（0o444）时上传成功且仍可读、可立即构建；替换失败也不得损坏读位。
+    def test_upload_readonly_firmware(self):
+        """目标固件为只读（0o444）时上传成功且仍可读、可立即构建；替换失败也不得损坏读位。
 
         回归点：旧实现直接 ``os.chmod(dst, stat.S_IWRITE)``（POSIX 上 = 0o200），把原版
         固件改成「只写不可读」。若随后的 ``os.replace`` 失败（磁盘/权限/占用等），
         固件读位已永久丢失，该设备再也无法构建。
         """
-        if os.name == "nt":
-            self.skipTest("POSIX 权限位语义测试（Windows 只读属性行为不同）")
         self._require_ready()
         device_id = self.ready_ids[0]
         info = self.devices[device_id]
@@ -1090,6 +1202,7 @@ class StudioApiTest(unittest.TestCase):
                     data=original, headers=headers, timeout=60)
             self.assertEqual(status, 500, parsed_fail)
             mode = stat.S_IMODE(os.stat(dst).st_mode)
+            self.assertFalse(mode & 0o200, "替换失败后未恢复只读属性: %o" % mode)
             self.assertEqual(mode & 0o400, 0o400,
                              "替换失败后只读固件丢失读位（被改成只写不可读）: %o" % mode)
             with open(dst, "rb") as fh:
@@ -1106,6 +1219,19 @@ class StudioApiTest(unittest.TestCase):
         self.assertIn("app.js", text)
         status, raw, _ = request(self.port, "/favicon.svg")
         self.assertIn(status, (200, 204))
+
+    def test_bundled_readme_images(self):
+        import re
+        md = (Path(REPO) / "README.md").read_text(encoding="utf-8")
+        images = set(re.findall(r'docs/images/[\w./-]+\.(?:png|jpg|svg)', md))
+        self.assertTrue(images)
+        for name in images:
+            with self.subTest(name=name):
+                status, raw, headers = request(self.port, "/" + name)
+                self.assertEqual(status, 200)
+                self.assertTrue(headers["Content-Type"].startswith("image/"))
+                self.assertEqual(raw, (Path(REPO) / name).read_bytes())
+        self.assertEqual(request(self.port, "/docs/images/missing.png")[0], 404)
 
     def test_path_traversal_blocked(self):
         status, _, _ = request(self.port, "/static/..%2fserver.py")

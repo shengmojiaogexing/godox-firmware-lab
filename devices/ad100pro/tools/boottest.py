@@ -91,7 +91,8 @@ def regname(addr):
 class Emu:
     def __init__(self, trace_path=None):
         self.uc = Uc(UC_ARCH_ARM, UC_MODE_MCLASS)
-        data = open(FW, 'rb').read()
+        with open(FW, 'rb') as image:
+            data = image.read()
         self.image = data
         self.uc.mem_map(FLASH_BASE, FLASH_SIZE)
         # calibration area at 0x0801F000 is factory data, not part of the update file
@@ -123,7 +124,7 @@ class Emu:
         self.lcd_prev_scl = 0
         self.lcd_stream = []
         self.lcd_png = os.environ.get('LCD_PNG')
-        # --- virtual key matrix: rows PB3/PB4/PB5, cols PC10/PC11/PC12/PC7 and PD4 ---
+        # --- virtual key matrix: rows PB3/PB4/PB5, cols PC10/PC11/PC12/PC7 and PD2 ---
         # keycode = row*5 + col  (0..14); pressing key k pulls its column low while
         # the scanner drives the matching row low.
         self.vkeys = set()
@@ -257,7 +258,10 @@ class Emu:
         if self.in_mmio(address) is None:
             return
         rn = regname(address) or f'0x{address:08X}'
-        self.mmio[address] = value
+        if address == 0x40010414:   # EXTI_PR: write one to clear
+            self.mmio[address] &= ~value
+        else:
+            self.mmio[address] = value
         # side effects
         if 0x40021000 <= address < 0x40021400:
             off = address - 0x40021000
@@ -297,7 +301,7 @@ class Emu:
 
     def gpio_idr(self, port):
         """Virtual key matrix: rows PB3/PB4/PB5 driven low by the scanner, columns
-        PC10/PC11/PC12/PC7 (GPIOC) and PD4 (GPIOD) sampled high (pull-up)."""
+        PC10/PC11/PC12/PC7 (GPIOC) and PD2 (GPIOD) sampled high (pull-up)."""
         val = 0xFFFF
         if port == 0x48000400 and self.power_pressed:
             val &= ~0x0001        # power key on PB0 (EXTI0, active low)
@@ -310,14 +314,15 @@ class Emu:
         if kset:
             self.keys_ever_pressed = len(kset)
             gpiob = self.gpio_odr.get(0x48000400, 0)
+            moder = self.mmio[0x48000400]
             rows = (3, 4, 5)
             cols = ((0x48000800, 10), (0x48000800, 11), (0x48000800, 12),
-                    (0x48000800, 7), (0x48000C00, 4))
+                    (0x48000800, 7), (0x48000C00, 2))
             for k in kset:
                 r, c = divmod(k, 5)
-                if r >= len(rows) or c >= len(cols):
+                if not 0 <= r < len(rows) or c >= len(cols):
                     continue
-                if (gpiob & (1 << rows[r])) == 0:      # scanner drives this row low
+                if ((moder >> (2 * rows[r])) & 3) == 1 and not gpiob & (1 << rows[r]):
                     pbase, bit = cols[c]
                     if pbase == port:
                         val &= ~(1 << bit)
@@ -377,13 +382,15 @@ class Emu:
 
     # ---------------------------------------------------------------- run
     def run(self, steps=2_000_000):
+        """Advance this board. Reuse the CPU state between input windows."""
         uc = self.uc
-        sp = struct.unpack_from('<I', self.image, 0)[0]
-        reset = struct.unpack_from('<I', self.image, 4)[0]
-        uc.reg_write(UC_ARM_REG_SP, sp)
-        uc.reg_write(UC_ARM_REG_PC, reset)  # keep thumb bit
-        print(f'SP=0x{sp:08X}  reset=0x{reset:08X}')
-        pc = reset
+        if self.insn == 0:
+            sp, pc = struct.unpack_from('<II', self.image)
+            uc.reg_write(UC_ARM_REG_SP, sp)
+            uc.reg_write(UC_ARM_REG_PC, pc)
+            print(f'SP=0x{sp:08X}  reset=0x{pc:08X}')
+        else:
+            pc = uc.reg_read(UC_ARM_REG_PC) | 1
         done = 0
         try:
             while done < steps:
@@ -409,11 +416,14 @@ class Emu:
                     self._enter_isr(handler)
                     pc = handler | 1
                 n = min(200000, steps - done)
+                before = self.insn
                 uc.emu_start(pc | 1, 0, count=n)
-                done += n
+                done += self.insn - before
                 if self.tramp_hit:
                     self._leave_isr()
                     self.tramp_hit = False
+                elif self.insn == before:
+                    raise RuntimeError(f'CPU made no progress at 0x{pc:08X}')
                 pc = uc.reg_read(UC_ARM_REG_PC) | 1
                 if done % 1000000 == 0:
                     print(f'  {done/1e6:.1f}M insn  pc=0x{pc:08X} sp=0x{uc.reg_read(UC_ARM_REG_SP):08X} '
@@ -425,9 +435,11 @@ class Emu:
                   f'r2=0x{uc.reg_read(UC_ARM_REG_R2):08X} r3=0x{uc.reg_read(UC_ARM_REG_R3):08X} '
                   f'r4=0x{uc.reg_read(UC_ARM_REG_R4):08X} r5=0x{uc.reg_read(UC_ARM_REG_R5):08X} '
                   f'r6=0x{uc.reg_read(UC_ARM_REG_R6):08X} r7=0x{uc.reg_read(UC_ARM_REG_R7):08X}')
+            raise
+        finally:
+            if self.trace:
+                self.trace.flush()
         print(f'executed ~{self.insn} instructions, final pc=0x{uc.reg_read(UC_ARM_REG_PC):08X}')
-        if self.trace:
-            self.trace.close()
         self.save_screen()
         return self.log
 
@@ -441,9 +453,13 @@ def main():
             steps = int(args[i + 1], 0)
         elif a == '--trace':
             trace = args[i + 1]
-    os.makedirs(os.path.dirname(trace), exist_ok=True)
+    os.makedirs(os.path.dirname(os.path.abspath(trace)), exist_ok=True)
     e = Emu(trace)
-    log = e.run(steps)
+    try:
+        log = e.run(steps)
+    finally:
+        if e.trace:
+            e.trace.close()
     # summary
     reads = collections.Counter(rn for k, a, rn, v, pc, i in log if k == 'R')
     writes = collections.Counter(rn for k, a, rn, v, pc, i in log if k == 'W')

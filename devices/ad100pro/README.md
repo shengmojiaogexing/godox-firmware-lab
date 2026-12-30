@@ -47,7 +47,7 @@ cd devices\ad100pro
 | 射频 | **TI CC2500/CC1101 寄存器兼容芯片**，4 线软件 SPI：CS=PC6、SCK=PB13、MOSI=PB12、MISO=PB14、GDO0=PA15→EXTI15→IRQ7；32 信道 2413.0–2464.5 MHz；同步字 = 编码 ID（`50024/(ID+1)`，与用户仓库 `godox_encode_id` 完全一致） | docs/03_rf_protocol.md |
 | 协议 | 包长 4 字节硬件 payload；`0xD5` 命令帧 / `0xA9` 属性帧 `[A9][0x50 or 9+组][key≥0xB0][value]`；TX 0x0800AA54→0x0800C204；RX 分发 0x0800AA74 | 同上 |
 | 时钟 | SYSCLK = **HSI48 = 48 MHz**（CFGR.SW=3，PLL 不用），FLASH 1WS，SysTick 1 ms，TIM1 100 Hz / TIM2 1 Hz / TIM3 ≈37.5 kHz PWM / TIM14 5 kHz | docs/02_boot_and_drivers.md |
-| 按键 | 电源键 PB0→EXTI0(IRQ5)、第二键 PA6→EXTI6(IRQ7)；另有 3×5 矩阵扫描（行 PB3/4/5，列 PC10/11/12/PC7/PD4），扫描函数 0x08008D00 | 同上 |
+| 按键 | 电源键 PB0→EXTI0(IRQ5)、第二键 PA6→EXTI6(IRQ7)；另有 3×5 矩阵扫描（行 PB3/4/5，列 PC10/11/12/PC7/PD2），扫描函数 0x08008D00 | 同上 |
 | 电池 | ADC 采样 → 状态机 0x0800A034/0x0800A140，20 ms 调度 0x0800A230 | 同上 |
 | 看门狗 | IWDG LSI/256、reload 0xFFF ≈ 26 s，喂狗 0x080074F0 | 同上 |
 | 主循环 | 无 RTOS；1 ms SysTick 置 flag（RAM 0x200001E1），main 轮询后跑 16 个任务 + 刷新 IWDG | docs/02、out/decompiled/FINDINGS.md |
@@ -189,7 +189,7 @@ POST http://127.0.0.1:8775/api/cmd  {"cmd":"screen_save","path":"out/ui.png"}
 ..\..\tools\python\python.exe emu\main.py --jump-main --key set --run 2000000 --screen out\lcd_set.png
 ```
 
-实测：`jump_main` 后 `run 2M` 的帧缓冲非零像素 **290**，画面即真机主界面（电池图标 / 1/1 / CH1 / M / 底部状态条，见 `out/ui_raw.png`、`out/ui_main.png`）；注入 `set` 键后再跑 3M，帧缓冲变为 **48** 非零像素（界面切换），证明**按键可以驱动真实 UI**。固件键位实测识别 k0→0x001…k9→0x200（k8=PD4 待定）。
+实测：`jump_main` 后 `run 2M` 的帧缓冲非零像素 **290**，画面即真机主界面（电池图标 / 1/1 / CH1 / M / 底部状态条，见 `out/ui_raw.png`、`out/ui_main.png`）；注入 `set` 键后再跑 3M，帧缓冲变为 **48** 非零像素（界面切换），证明**按键可以驱动真实 UI**。V1.2 固件仿真逐键验证见 `tools/test_keys_all.py`。k0 至 k9 的扫描值依次为 `001、002、004、008、010、040、080、100、020、200`（十六进制）。
 
 ### 8.2 默认体验（已实现）
 

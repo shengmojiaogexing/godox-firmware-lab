@@ -362,14 +362,16 @@ class G2Flasher:
 
         # 1. 擦除所有覆盖扇区
         for idx, sec_addr in enumerate(erase_addrs, 1):
-            if cancel_check and cancel_check():
-                raise G2ProtocolError("用户中止了 G2 擦除（芯片部分已擦，请重新完整刷入）")
             report(
                 "erase",
                 idx - 1,
                 len(erase_addrs),
                 f"正在擦除扇区 {idx}/{len(erase_addrs)} (0x{sec_addr:08X})",
             )
+            if cancel_check and cancel_check():
+                if idx == 1:
+                    raise G2ProtocolError("刷写已在擦除前取消")
+                raise G2ProtocolError("用户中止了 G2 擦除（芯片部分已擦，请重新完整刷入）")
             self.erase_sector(sec_addr)
         report("erase", len(erase_addrs), len(erase_addrs), f"已擦除 {len(erase_addrs)} 个 Flash 扇区")
 
@@ -408,6 +410,8 @@ class G2Flasher:
         if verify:
             report("verify", 0, total_bytes, "开始回读 G2 Flash")
             for _alt, el in all_elements:
+                if cancel_check and cancel_check():
+                    raise G2ProtocolError("已停止 G2 回读校验，固件尚未完整确认")
                 base = el["address"]
                 data = el["data"]
                 self.make_idle()
@@ -417,6 +421,8 @@ class G2Flasher:
                 block_num = 0
                 pos = 0
                 while pos < len(data):
+                    if cancel_check and cancel_check():
+                        raise G2ProtocolError("已停止 G2 回读校验，固件尚未完整确认")
                     chunk_len = min(xfer, len(data) - pos)
                     with usb_step(f"G2 回读 0x{base + pos:08X}"):
                         got = self.upload(2 + block_num, chunk_len)

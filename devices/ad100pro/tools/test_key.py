@@ -37,7 +37,7 @@ def main():
     # save both screens for eyeballing
     os.makedirs(os.path.join(ROOT, 'out'), exist_ok=True)
     for name, e in (('out/key_base.png', base_e), ('out/key_pressed.png', key_e)):
-        e.save_screen(name)
+        e.save_screen(os.path.join(ROOT, name))
 
 
 if __name__ == '__main__':

@@ -695,15 +695,15 @@ class DirectEV(unittest.TestCase):
     def test_group_compensation(self):
         # Enter at the gain/FEC call. The two arms converge on the same
         # sender, whose original (slot, command, byte) ABI is checked here.
-        cameras = {"it30pros": 0x20000617, "v480s": 0x20000602, "v100s": 0x200005AA}
+        cameras = {"it30pros": 0x20000617, "v480s": 0x20000602, "v1mids": 0x20000602, "v100s": 0x200005AA}
         # Normal and HSS group loop entries from the individual images.
         loops = {
             "it30proo": (0x1D24C, 0x1D234), "v480o": (0x190A0, 0x19088), "v100o": (0x18E9A, 0x18E82),
-            "it30prof": (0x1D5E6, 0x1D5CC), "v480f": (0x19BFE, 0x19BE4), "v100f": (0x199E0, 0x199C6),
+            "it30prof": (0x1D5E6, 0x1D5CC), "v480f": (0x19BFE, 0x19BE4), "v1midf": (0x19956, 0x1993C), "v100f": (0x199E0, 0x199C6),
             "it30prol": (0x1D168, 0x1D14E),
         }
         for name in (*cameras, *loops):
-            for gr in ((False,) if name.startswith("v480") else (False, True)):
+            for gr in ((False,) if name.startswith(("v480", "v1mid")) else (False, True)):
                 with self.subTest(model=name, groups=gr):
                     source = verify_hss._original(name)
                     opts = {"tx_gr_scroll": True} if gr else None

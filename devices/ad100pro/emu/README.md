@@ -183,7 +183,7 @@ RAM 0x20000000 .. 0x20002000     8 KiB SRAM
 |---|---|---|
 | `power` | PB0 / EXTI0 | EXTI 按键（低有效），按下同时置 EXTI PR 与 NVIC pending |
 | `key2` | PA6 / EXTI6 | 备用键，同上 |
-| `mode` `set` `up` `down` | 矩阵键 k0 k1 k2 k3 | 行 PB3/PB4/PB5 × 列 PC10/PC11/PC12/PC7/PD4，低有效 |
+| `mode` `set` `up` `down` | 矩阵键 k0 k1 k2 k3 | 行 PB3/PB4/PB5 × 列 PC10/PC11/PC12/PC7/PD2，低有效 |
 | `k0..k9` | 原始矩阵位 | 见 `core.VirtualInputs.MATRIX`；`up`==k2、`down`==k3 等为暂定映射 |
 | `battery_mv` | ADC ch10/11/12 + RAM 0x2000020A/0x2000020C | 注入后固件电池状态机可读到（raw = mv*950/4200） |
 

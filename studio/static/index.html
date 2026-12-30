@@ -94,6 +94,7 @@
           <span data-ico="shieldCheck" data-size="13"></span>
           <span>MOCK</span>
         </span>
+        <button type="button" class="btn btn-soft btn-sm" id="runtime-access-btn">授权</button>
         <span class="status-chip is-loading" id="status-chip" role="status">
           <span class="status-dot" aria-hidden="true"></span>
           <span id="status-text">连接中</span>
@@ -385,6 +386,7 @@
                 <div><dt>验证</dt><dd id="sum-verify">开</dd></div>
                 <div><dt>容器</dt><dd id="sum-container">关</dd></div>
               </dl>
+              <button type="button" id="prompt-access" class="btn btn-soft">输入 QQ 群授权码</button>
               <button class="btn btn-primary btn-generate" id="btn-generate" type="button" disabled data-testid="generate-btn">
                 <span class="btn-spinner hidden" id="generate-spinner" aria-hidden="true"></span>
                 <span class="btn-icon" data-ico="bolt" data-size="16" aria-hidden="true"></span>
@@ -737,15 +739,15 @@
     <!-- ==================== 工作区 3：协同中控（App + X3 固件 + 蓝牙/Type-C 联调） ==================== -->
     <section id="view-synergy" class="studio-view" aria-label="协同中控" hidden>
       <div class="synergy-grid-top">
-        <!-- 左卡：Android 手机端 v3.0.0 -->
+        <!-- 左卡：Android 手机端 v4.4.1 -->
         <section class="hub-card" id="synergy-apk-card">
           <div class="hub-head">
             <div class="hub-title">
               <span class="hub-ico" data-ico="smartphone" data-size="17"></span>
               <h2>Android 协同 App</h2>
-              <span class="pill mono" id="syn-apk-ver">v3.0.0</span>
+              <span class="pill mono" id="syn-apk-ver">v4.4.1</span>
             </div>
-            <a class="btn btn-primary btn-sm" id="syn-apk-dl" href="/api/android-trigger/apk" download="GodoxX3FloatingTrigger-v3.0.0.apk" style="text-decoration:none;">
+            <a class="btn btn-primary btn-sm" id="syn-apk-dl" href="/api/android-trigger/apk" download="GodoxX3FloatingTrigger-v4.4.1.apk" style="text-decoration:none;">
               <span data-ico="download" data-size="14"></span>
               <span>下载 APK</span>
             </a>

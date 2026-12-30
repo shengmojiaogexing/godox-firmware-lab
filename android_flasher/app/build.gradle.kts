@@ -34,6 +34,15 @@ android {
     }
 }
 
+// Private test vectors can change outside the Gradle project, including in place.
+// Ensure a run with local firmware never reuses a cached fixture-free result.
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    val index = providers.environmentVariable("OPENFLASH_TEST_FIRMWARE_INDEX").orElse("")
+    inputs.property("firmwareIndex", index)
+    outputs.upToDateWhen { index.get().isBlank() }
+    outputs.doNotCacheIf("Private firmware fixtures") { index.get().isNotBlank() }
+}
+
 dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")

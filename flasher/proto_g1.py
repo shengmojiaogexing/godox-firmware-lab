@@ -254,6 +254,8 @@ class G1Flasher:
             raise G1ProtocolError("刷写已在擦除前取消")
 
         report("erase", 0, total, "正在全片擦除 ATxmega Flash...")
+        if cancel_check and cancel_check():
+            raise G1ProtocolError("刷写已在擦除前取消")
         with usb_step("G1 全片擦除"):
             self.erase_chip()
         report("erase", 0, total, "Flash 擦除完成")
@@ -299,6 +301,8 @@ class G1Flasher:
             report("verify", 0, total, "开始回读 G1 Flash")
             cur_page = -1
             while verified < total:
+                if cancel_check and cancel_check():
+                    raise G1ProtocolError("已停止 G1 回读校验，固件尚未完整确认")
                 abs_addr = base + verified
                 page = abs_addr >> 16
                 offset_16 = abs_addr & 0xFFFF

@@ -6,14 +6,13 @@
 from __future__ import annotations
 
 import argparse
-import fcntl
+import errno
 import json
 import os
 import shutil
 import subprocess
 import sys
 import tarfile
-import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -24,7 +23,10 @@ from typing import Any
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
-import store  # noqa: E402
+if __package__:
+    from . import store
+else:
+    import store
 
 _UA = "OpenFlashUpdateCenter/1.0"
 _API = "https://api.github.com"
@@ -181,16 +183,34 @@ def _previous_auto_release_matches(sha: str, current_version: str) -> bool:
     return bool(row and row["commit_sha"] == sha)
 
 
+def _try_lock(fh) -> bool:
+    """Callers hold this file open for the entire sync. Close releases the lock."""
+    try:
+        if os.name == "nt":
+            import msvcrt
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as exc:
+        if exc.errno in (errno.EACCES, errno.EAGAIN):
+            return False
+        raise
+    return True
+
+
 def sync_once(force: bool = False) -> dict[str, Any]:
     store.ensure_dirs()
     store.init_db()
     lock_path = store.DATA_ROOT / "sync" / "sync.lock"
-    lock_fh = open(lock_path, "w")
-    try:
-        fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        return {"status": "locked", "time": store.now_iso()}
-    tmp = Path(tempfile.mkdtemp(prefix="of-sync-", dir=str(store.DATA_ROOT / "tmp")))
+    with lock_path.open("a+b") as lock_fh:
+        if not _try_lock(lock_fh):
+            return {"status": "locked", "time": store.now_iso()}
+        return _sync_locked(force)
+
+
+def _sync_locked(force: bool) -> dict[str, Any]:
     try:
         commit = _latest_commit()
         sha = commit["sha"]
@@ -216,6 +236,13 @@ def sync_once(force: bool = False) -> dict[str, Any]:
         if not v_ok:
             raise RuntimeError("validation failed: " + v_log)
         version = time.strftime("%Y.%m.%d", time.gmtime()) + "-" + sha[:7]
+        # A forced rebuild or a short-SHA collision must get a fresh release URL.
+        with store.db() as con:
+            base_version = version
+            suffix = 1
+            while con.execute("SELECT 1 FROM content_releases WHERE version=?", (version,)).fetchone():
+                suffix += 1
+                version = f"{base_version}-{suffix}"
         msg = (commit.get("message") or "").strip()
         first = msg.splitlines()[0] if msg else ""
         notes = first + ("\n" + "\n".join(msg.splitlines()[1:]) if "\n" in msg else "")
@@ -238,13 +265,6 @@ def sync_once(force: bool = False) -> dict[str, Any]:
         store.audit("github-sync", "system", "sync.error", err)
         _log(f"error: {err}")
         return {"status": "error", "error": err, "time": store.now_iso()}
-    finally:
-        shutil.rmtree(tmp, ignore_errors=True)
-        try:
-            fcntl.flock(lock_fh.fileno(), fcntl.LOCK_UN)
-            lock_fh.close()
-        except Exception:
-            pass
 
 
 def main(argv: list[str] | None = None) -> int:

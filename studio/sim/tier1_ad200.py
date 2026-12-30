@@ -82,7 +82,7 @@ class _MemoryAD200Firmware:
         self.vector_table = struct.unpack_from("<48I", self.data, 0)
         self.reset_sp = self.vector_table[0]
         self.reset_pc = self.vector_table[1] & ~1
-        self.symbols: dict[int, str] = {}
+        self.symbols = dict(fw_mod.DELAY_SYMBOLS) if self.reset_pc == 0x080030D4 else {}
         self.vector_names: list[str] = []
         self._load_symbols()
 
@@ -100,15 +100,6 @@ class _MemoryAD200Firmware:
                     pass
             for v in d.get("vectors", []):
                 self.vector_names.append(v.get("name") or "")
-        # 当离线分析符号表未随仓库分发时，保留最小忙等延时入口供模拟器 fast_delays 跳过
-        for addr, name in (
-            (0x0800C768, "delay_us_1"),
-            (0x0800C798, "delay_us_2"),
-            (0x0800C7C8, "rcc_delay_short"),
-            (0x0800C808, "delay_ms"),
-            (0x0800C828, "delay_us_3"),
-        ):
-            self.symbols.setdefault(addr, name)
 
     def name(self, addr):
         if addr in self.symbols:

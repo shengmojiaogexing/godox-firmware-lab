@@ -28,6 +28,7 @@ import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -60,6 +61,7 @@ class MainActivity : AppCompatActivity() {
 
     private var currentDevice: GodoxUsbDeviceInfo? = null
     private var currentFirmware: FirmwareProbe.FirmwareInfo? = null
+    private var loadingFirmware = false
 
     // UI refs
     private lateinit var tvUsbBadge: TextView
@@ -106,10 +108,9 @@ class MainActivity : AppCompatActivity() {
                 }
                 UsbManager.ACTION_USB_DEVICE_DETACHED -> {
                     appendLog("USB OTG 设备已断开")
-                    if (!flashing.get()) {
-                        currentDevice = null
-                        refreshUiState()
-                    }
+                    currentDevice = null
+                    cbManualConfirm.isChecked = false
+                    refreshUiState()
                 }
             }
         }
@@ -127,6 +128,14 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         usbManager = getSystemService(Context.USB_SERVICE) as UsbManager
         setContentView(buildContentView())
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (flashing.get()) {
+                    android.widget.Toast.makeText(this@MainActivity, "任务正在执行，请等待完成后再返回",
+                        android.widget.Toast.LENGTH_SHORT).show()
+                } else finish()
+            }
+        })
 
         val filter = IntentFilter().apply {
             addAction(ACTION_USB_PERMISSION)
@@ -146,7 +155,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         runCatching { unregisterReceiver(usbReceiver) }
-        worker.shutdownNow()
+        worker.shutdown()
         super.onDestroy()
     }
 
@@ -320,7 +329,10 @@ class MainActivity : AppCompatActivity() {
             isChecked = false
             setTextColor(COLOR_SUB)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            setOnCheckedChangeListener { _, _ -> refreshUiState() }
+            setOnCheckedChangeListener { _, _ ->
+                cbManualConfirm.isChecked = false
+                refreshUiState()
+            }
         }
         optsRow.addView(swVerify)
         optsRow.addView(swDryRun)
@@ -475,19 +487,26 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun loadFirmwareFromUri(uri: Uri) {
-        val fname = queryDisplayName(uri)
-        appendLog("正在解析固件: $fname ...")
+        if (flashing.get() || loadingFirmware) return
+        loadingFirmware = true
+        currentFirmware = null
+        cbManualConfirm.isChecked = false
+        pbProgress.progress = 0
+        tvStage.text = "正在校验导入文件..."
+        refreshUiState()
         worker.execute {
             try {
-                val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                val fname = queryDisplayName(uri)
+                appendLog("正在解析固件: $fname ...")
+                val bytes = contentResolver.openInputStream(uri)?.use { FirmwareProbe.readFirmwareInput(it) }
                     ?: throw IllegalStateException("无法读取所选文件")
-                if (bytes.size > 16 * 1024 * 1024) {
-                    throw IllegalArgumentException("文件体积超过 16MB 上限")
-                }
                 val info = FirmwareProbe.inspect(bytes, fname)
                 runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    loadingFirmware = false
                     currentFirmware = info
                     cbManualConfirm.isChecked = false
+                    tvStage.text = if (info.valid) "待命" else "校验失败，请重新选择固件"
                     appendLog(
                         "固件解析完成: ${info.filename} | 协议=${info.protocol} (${info.formatId}) | " +
                             "载荷=${info.payloadSize}B | valid=${info.valid}"
@@ -501,6 +520,12 @@ class MainActivity : AppCompatActivity() {
                 }
             } catch (e: Throwable) {
                 appendLog("固件解析失败: ${e.message}")
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    loadingFirmware = false
+                    tvStage.text = "导入失败：${e.message}"
+                    refreshUiState()
+                }
             }
         }
     }
@@ -630,7 +655,7 @@ class MainActivity : AppCompatActivity() {
 
         val busy = flashing.get()
         btnScanUsb.isEnabled = !busy
-        btnPickFw.isEnabled = !busy
+        btnPickFw.isEnabled = !busy && !loadingFirmware
         swVerify.isEnabled = !busy
         swDryRun.isEnabled = !busy
         cbManualConfirm.isEnabled = !busy
@@ -660,11 +685,12 @@ class MainActivity : AppCompatActivity() {
         }.getOrNull()
 
         val onProgress: (String, Int, Int, String) -> Unit = { stage, done, total, msg ->
+            fun scaled(span: Int) = (done.toLong() * span / maxOf(1, total)).toInt()
             val pct = when (stage) {
                 "init" -> 30
-                "erase" -> if (total > 0) 50 + (done * 150 / maxOf(1, total)) else 120
-                "write" -> 200 + (done * (if (verify && fw.protocol != "G3") 600 else 780) / maxOf(1, total))
-                "verify" -> 800 + (done * 180 / maxOf(1, total))
+                "erase" -> if (total > 0) 50 + scaled(150) else 120
+                "write" -> 200 + scaled(if (verify && fw.protocol != "G3") 600 else 780)
+                "verify" -> 800 + scaled(180)
                 "boot" -> 990
                 "done" -> 1000
                 else -> 0
@@ -732,7 +758,7 @@ class MainActivity : AppCompatActivity() {
                         else -> throw IllegalStateException("不支持的协议: ${fw.protocol}")
                     }
                 }
-                appendLog("刷写任务全部完成！现在可以安全拔下 OTG 数据线并开机使用。")
+                appendLog(if (dryRun) "演练完成，未写入硬件" else "刷写流程已完成，请按机型说明重启并核对版本")
             } catch (e: Throwable) {
                 appendLog("刷写失败: ${e.message}")
                 runOnUiThread {

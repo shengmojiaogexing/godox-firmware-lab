@@ -98,7 +98,7 @@ class MainActivity : AppCompatActivity() {
             }
             val info = dev?.let { GodoxUsbCatalog.classify(it) }
             if (info != null && (info.protocol == "G1" || info.protocol == "G2")) {
-                startActivity(Intent(this, FlashStudioActivity::class.java))
+                openFlashStudio()
                 return
             }
             Prefs.setMode(this, DeviceMode.X3_USB)
@@ -172,8 +172,8 @@ class MainActivity : AppCompatActivity() {
             iconEnd = CyberUi.CYAN,
             iconTint = CyberUi.BG,
             eyebrowColor = CyberUi.GREEN
-        ) { startActivity(Intent(this@MainActivity, FlashStudioActivity::class.java)) }
-        flashCard.second.text = "124 机型 · G1/G2/G3 OTG"
+        ) { openFlashStudio() }
+        flashCard.second.text = "G1 / G2 / G3 · USB OTG"
         root.addView(flashCard.first)
 
         // ==================== 主卡 2：SHOOT / 引闪拍摄 ====================
@@ -264,6 +264,10 @@ class MainActivity : AppCompatActivity() {
 
         scroll.addView(root)
         setContentView(scroll)
+    }
+
+    private fun openFlashStudio() {
+        startActivity(Intent(this, FlashStudioActivity::class.java))
     }
 
     private fun buildHeroCard(

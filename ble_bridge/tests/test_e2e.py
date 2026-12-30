@@ -1203,9 +1203,6 @@ class Test08UnicornTriEndLoopback(unittest.TestCase):
     def test_unicorn_stm32_to_gateway_and_c99_loopback(self) -> None:
         fw_path = PROJECT_ROOT / "keypatch" / "out" / "led_prog" / "X3pro_C_v1.22_app_ledprog.bin"
         keypatch_dir = PROJECT_ROOT / "keypatch"
-        if not fw_path.is_file():
-            self.skipTest(f"未找到已注入补丁固件: {fw_path}")
-
         try:
             from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_MODE_MCLASS, UC_HOOK_CODE
             from unicorn.arm_const import (
@@ -1221,7 +1218,15 @@ class Test08UnicornTriEndLoopback(unittest.TestCase):
 
         spec = lp.SPECS["x3pro_c"]
         _, syms = lp.build_patch_plan(spec)
-        patched = fw_path.read_bytes()
+        # Do not rely on another test having written an output, or consume a partial write.
+        try:
+            stock = Path(lp.find_official_firmware(spec))
+        except FileNotFoundError:
+            if not fw_path.is_file():
+                self.skipTest("未找到 X3 Pro C 原版镜像或已生成的灯光固件")
+            patched = fw_path.read_bytes()
+        else:
+            patched, _ = lp.apply_led_prog(stock.read_bytes(), "x3pro_c")
         self.assertEqual(len(patched), spec.image_size)
 
         # 1) 初始化 STM32U5 Unicorn 真机环境（完整 Flash + SRAM0/1 + GPIO + 桩区）

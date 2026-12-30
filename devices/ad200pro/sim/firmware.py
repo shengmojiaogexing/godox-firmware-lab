@@ -13,11 +13,22 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_BIN = os.path.join(ROOT, 'firmware', 'AD200pro_V1.60.bin')
 SYMBOLS_JSON = os.path.join(ROOT, 'analysis', 'symbols.json')
 
+# The optional analysis export is not part of the distribution. Only the V1.60
+# virtual machine uses these labels to accelerate known busy-wait functions.
+DELAY_SYMBOLS = {
+    0x0800C768: "delay_us_1",
+    0x0800C798: "delay_us_2",
+    0x0800C7C8: "rcc_delay_short",
+    0x0800C808: "delay_ms",
+    0x0800C828: "delay_us_3",
+}
+
 
 class Firmware:
     def __init__(self, path=None):
         self.path = path or DEFAULT_BIN
-        self.data = open(self.path, 'rb').read()
+        with open(self.path, 'rb') as stream:
+            self.data = stream.read()
         self.base = BASE
         self.size = len(self.data)
         # bootloader region (0x08000000..0x08002FFF) is *not* part of the update file
@@ -26,7 +37,7 @@ class Firmware:
         self.vector_table = struct.unpack_from('<48I', self.data, 0)
         self.reset_sp = self.vector_table[0]
         self.reset_pc = self.vector_table[1] & ~1
-        self.symbols = {}          # addr -> name
+        self.symbols = dict(DELAY_SYMBOLS) if self.reset_pc == 0x080030D4 else {}
         self.vector_names = []
         self._load_symbols()
 
@@ -34,7 +45,8 @@ class Firmware:
         if not os.path.exists(SYMBOLS_JSON):
             return
         try:
-            d = json.load(open(SYMBOLS_JSON, encoding='utf-8'))
+            with open(SYMBOLS_JSON, encoding='utf-8') as stream:
+                d = json.load(stream)
         except Exception:
             return
         for k, v in d.get('symbols', {}).items():

@@ -39,8 +39,13 @@ object FirmwarePatcher {
         val stockSha256: String,
         val stockSize: Int,
         val expectedFilename: String,
-        val urls: List<String>
-    )
+        val urls: List<String>,
+        val alternateStockSha256: String = ""
+    ) {
+        fun acceptsStock(sha: String) = stockSha256.isEmpty() ||
+            sha.equals(stockSha256, true) ||
+            (alternateStockSha256.isNotBlank() && sha.equals(alternateStockSha256, true))
+    }
 
     data class KeySlot(val type: String, val offset: Int, val rd: Int = 0)
     data class FreqSlot(val offset: Int, val table: Map<Int, ByteArray>)
@@ -456,20 +461,37 @@ object FirmwarePatcher {
         return f.isFile && f.length() > 0
     }
 
-    fun saveImportedStock(context: Context, item: DeviceCatalogItem, rawBytes: ByteArray, origName: String): ByteArray {
+    private fun validatedStock(item: DeviceCatalogItem, rawBytes: ByteArray, origName: String): ByteArray {
         val extracted = if (rawBytes.size >= 4 && rawBytes[0] == 'P'.code.toByte() && rawBytes[1] == 'K'.code.toByte()) {
-            FirmwareProbe.extractFromZip(rawBytes, origName).first
+            val match = if (item.stockSha256.isBlank()) null else item::acceptsStock
+            FirmwareProbe.extractFromZip(rawBytes, origName, match).first
         } else {
             rawBytes
         }
+        require(extracted.size in 1..(16 * 1024 * 1024)) { "原厂固件大小不合法" }
         val actualSha = FirmwareProbe.sha256Hex(extracted)
-        if (item.stockSha256.isNotEmpty() && !actualSha.equals(item.stockSha256, ignoreCase = true)) {
+        if (!item.acceptsStock(actualSha)) {
             throw IllegalArgumentException(
                 "导入的原厂固件 SHA-256 与 ${item.model} 不符（期望 ${item.stockSha256.take(10)}，实际 ${actualSha.take(10)}）"
             )
         }
-        stockCacheFile(context, item).writeBytes(extracted)
         return extracted
+    }
+
+    private fun writeStock(file: File, data: ByteArray) {
+        val tmp = File.createTempFile("stock-", ".tmp", file.parentFile)
+        try {
+            tmp.writeBytes(data)
+            check(tmp.renameTo(file)) { "无法保存原厂固件" }
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    fun saveImportedStock(context: Context, item: DeviceCatalogItem, rawBytes: ByteArray, origName: String): ByteArray {
+        val data = validatedStock(item, rawBytes, origName)
+        writeStock(stockCacheFile(context, item), data)
+        return data
     }
 
     fun fetchOrLoadStock(
@@ -478,9 +500,9 @@ object FirmwarePatcher {
         logCb: ((String) -> Unit)? = null
     ): ByteArray {
         val cache = stockCacheFile(context, item)
-        if (cache.isFile && cache.length() > 0) {
-            val cached = cache.readBytes()
-            if (item.stockSha256.isEmpty() || FirmwareProbe.sha256Hex(cached).equals(item.stockSha256, ignoreCase = true)) {
+        if (cache.isFile && cache.length() in 1L..(16L * 1024 * 1024)) {
+            val cached = cache.inputStream().use { FirmwareProbe.readFirmwareInput(it) }
+            if (item.acceptsStock(FirmwareProbe.sha256Hex(cached))) {
                 logCb?.invoke("命中本机原厂固件缓存: ${item.expectedFilename} (${cached.size}B)")
                 return cached
             }
@@ -498,23 +520,16 @@ object FirmwarePatcher {
                     instanceFollowRedirects = true
                     setRequestProperty("User-Agent", "OpenFlashStudio-Android/1.0")
                 }
-                val code = conn.responseCode
-                if (code !in 200..299) {
+                val raw = try {
+                    val code = conn.responseCode
+                    if (code !in 200..299) throw IllegalStateException("HTTP $code")
+                    conn.inputStream.use { FirmwareProbe.readFirmwareInput(it, 64 * 1024 * 1024) }
+                } finally {
                     conn.disconnect()
-                    throw IllegalStateException("HTTP $code")
                 }
-                val raw = conn.inputStream.use { it.readBytes() }
-                conn.disconnect()
-                val extracted = if (raw.size >= 4 && raw[0] == 'P'.code.toByte() && raw[1] == 'K'.code.toByte()) {
-                    FirmwareProbe.extractFromZip(raw, urlStr).first
-                } else {
-                    raw
-                }
+                val extracted = validatedStock(item, raw, item.expectedFilename)
                 val sha = FirmwareProbe.sha256Hex(extracted)
-                if (item.stockSha256.isNotEmpty() && !sha.equals(item.stockSha256, ignoreCase = true)) {
-                    throw IllegalStateException("下载文件 SHA-256 校验失败 ($sha)")
-                }
-                cache.writeBytes(extracted)
+                writeStock(cache, extracted)
                 logCb?.invoke("官网原厂固件校验通过并已缓存 (${extracted.size}B, SHA256=${sha.take(12)}...)")
                 return extracted
             } catch (e: Throwable) {

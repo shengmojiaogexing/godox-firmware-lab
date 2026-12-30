@@ -45,6 +45,7 @@ DEVICE = {
     "model": "AD600BM (G3)",
     "firmware_version": "V9.1.2",
     "image": "devices/ad600bm_g3/firmware/AD600BM_V1.3.bin",
+    "stock_version": "V1.3",
     "base": 0x08003000,
     "sha256": "f7c3927c439a17238a560b593dfff70f91ca80ef919a913de77a6f06e01ab5d7",
     "out_name": "AD600BM_V1.3_key{key:04X}.bin",

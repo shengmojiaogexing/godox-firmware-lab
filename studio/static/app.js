@@ -106,6 +106,7 @@
     deviceFilter: 'all',
     deviceQuery: '',
     deviceOptions: {},
+    access: {allowed: false, qq_group: '546820728'},
     compactOptions: (function () {
       try { return window.localStorage.getItem('godox_compact_opts') !== '0'; }
       catch (e) { return true; }
@@ -186,19 +187,56 @@
   var els = {};
 
   /* -------------------------------------------------------------- API 层 */
-  function apiFetch(path, init) {
+  async function readReply(res, onProgress) {
+    if (!onProgress || !res.headers || !/^application\/x-ndjson\b/i.test(res.headers.get('Content-Type') || '')) {
+      var text = await res.text();
+      try { return text ? JSON.parse(text) : null; } catch (e) { return null; }
+    }
+    var reader = res.body.getReader();
+    var decoder = new TextDecoder('utf-8', {fatal:true});
+    var pending = '', result = null;
+    try {
+      while (true) {
+        var chunk = await reader.read();
+        if (chunk.done) break;
+        var part = decoder.decode(chunk.value, {stream:true});
+        var start = 0, end;
+        while ((end = part.indexOf('\n', start)) !== -1) {
+          var event = JSON.parse(pending + part.slice(start, end));
+          start = end + 1;
+          pending = '';
+          if (result) throw new Error('重复的生成结果');
+          if (event.progress) onProgress(event.progress);
+          else result = event;
+        }
+        pending += part.slice(start);
+      }
+      if ((pending + decoder.decode()).trim() || !result || typeof result.ok !== 'boolean') {
+        throw new Error('未收到完整的生成结果');
+      }
+      return result;
+    } finally {
+      reader.releaseLock();
+    }
+  }
+
+  function apiFetch(path, init, onProgress) {
     if (state.mock) return mockFetch(path, init);
     var method = (init && init.method ? String(init.method) : 'GET').toUpperCase();
     var canRetry = method === 'GET' || path === '/api/key/validate';
+    var revision = accessRevision;
 
     function runOnce(attempt) {
       return fetch(path, init).then(function (res) {
-        return res.text().then(function (text) {
-          var data = null;
-          try { data = text ? JSON.parse(text) : null; } catch (e) { data = null; }
+        return readReply(res, onProgress).then(function (data) {
           if (!res.ok || (data && data.ok === false)) {
             var err = new Error((data && data.error) || ('请求失败（HTTP ' + res.status + '）'));
-            err.status = res.status;
+            // 后台请求只能撤销当前授权，不能抢占弹窗或中断新的验证。
+            if (data && data.access_required && state.access.allowed && revision === accessRevision) {
+              applyAccess({authorized:false, unavailable:!!data.unavailable, message:err.message});
+              if (!flasherIsJobActive()) toast('info', '请重新检查授权', err.message);
+            }
+            err.status = (data && data.status) || res.status;
             err.data = data;
             throw err;
           }
@@ -224,12 +262,16 @@
 
   function apiGet(path) { return apiFetch(path, { method: 'GET' }); }
 
-  function apiPost(path, body) {
+  function apiPost(path, body, onProgress) {
+    var headers = { 'Content-Type': 'application/json' };
+    if (onProgress && typeof ReadableStream !== 'undefined' && typeof TextDecoder !== 'undefined') {
+      headers.Accept = 'application/x-ndjson';
+    }
     return apiFetch(path, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: headers,
       body: JSON.stringify(body || {})
-    });
+    }, onProgress);
   }
 
   function apiDelete(path) { return apiFetch(path, { method: 'DELETE' }); }
@@ -275,6 +317,7 @@
 
   /* ------------------------------------------------------------ Modal */
   function openModal(html) {
+    ++accessIntent;
     var root = els.modalRoot;
     root.innerHTML = '<div class="modal-backdrop" data-close="1"></div>' +
       '<div class="modal-card" role="dialog" aria-modal="true"><button type="button" class="modal-close" aria-label="关闭">' + ico('close', 14) + '</button>' +
@@ -288,6 +331,7 @@
   }
 
   function closeModal() {
+    ++accessIntent;
     var root = els.modalRoot;
     root.classList.remove('open');
     root.classList.remove('show');
@@ -424,6 +468,126 @@
 
   function deviceInGroup(dev, groupKey) {
     return groupKey === 'trigger' ? dev.kind === 'trigger' : dev.kind !== 'trigger';
+  }
+
+  var accessSequence = 0; // 只有最后发起的检查或验证可以更新授权状态。
+  var accessIntent = 0;   // 切换页面或开关弹窗后，取消之前等待中的跳转。
+  var accessRevision = 0; // 重新确认授权后，忽略更早请求返回的授权错误。
+  function applyAccess(data) {
+    var allowed = data.authorized === true;
+    var wasAllowed = state.access.allowed;
+    if (allowed) ++accessRevision;
+    state.access = Object.assign({message:'', qq_group:state.access.qq_group || '546820728'}, data, {allowed: allowed});
+    $('runtime-access-btn').textContent = allowed ? '已授权' : (data.message ? '重新检查授权' : '输入授权码');
+    $('prompt-access').textContent = data.message ? '重新检查授权' : '输入 QQ 群授权码';
+    if (!allowed) {
+      stopFlasherWatch();
+      cancelFlasherCountdown();
+      if (wasAllowed) {
+        state.keyPresets = [];
+        state.history = [];
+        state.build = null;
+        renderKeyPresets();
+        renderHistory();
+        if (els.resultRoot) els.resultRoot.innerHTML = '';
+        if (els.resultActions) els.resultActions.innerHTML = '';
+        if (els.panelResult) els.panelResult.classList.add('hidden');
+        if (state.wizardStep === 3) gotoStep(2, {silent:true});
+      }
+      if (state.activeView === 'synergy' || (state.activeView === 'flasher' && !flasherIsJobActive())) setView('studio');
+    }
+    updateSelectionUI();
+    return allowed;
+  }
+
+  function openRuntimeAccess(resume) {
+    if ($('access-form')) return;
+    if (typeof resume !== 'function') resume = null;
+    var group = esc(state.access.qq_group || '546820728');
+    var info = state.access.message || (state.access.open === false ?
+      '当前已关闭新授权。已授权用户可以继续使用。' : '验证通过后，本轮无需重复输入。');
+    openModal('<div class="modal-head"><h3>软件授权</h3><p>请加入 QQ 群 <b>' + group +
+      '</b> 获取本轮授权码。</p></div><form class="modal-body" id="access-form"><input class="modal-input" type="password" id="runtime-access-code" maxlength="64" placeholder="输入授权码" aria-label="QQ 群授权码" autocomplete="off" required>' +
+      '<p class="access-info">' + esc(info) + '</p><p role="alert" class="modal-error hidden" id="runtime-access-error"></p>' +
+      '<div class="modal-actions"><button class="btn btn-soft" type="button" id="retry-access">重新检查</button><button class="btn btn-primary" type="submit" id="runtime-access-submit">验证并继续</button></div></form>');
+    var form = $('access-form'), input = $('runtime-access-code'), error = $('runtime-access-error');
+    var retry = $('retry-access'), button = $('runtime-access-submit');
+    var intent = accessIntent;
+    async function verify(code) {
+      if (button.disabled) return;
+      input.disabled = button.disabled = retry.disabled = true;
+      error.classList.add('hidden');
+      var ok;
+      try {
+        ok = await checkRuntimeAccess(code);
+      } catch (err) {
+        error.textContent = err.message || '授权失败';
+        error.classList.remove('hidden');
+        return;
+      } finally {
+        input.disabled = button.disabled = retry.disabled = false;
+      }
+      if (!form.isConnected || ok === null) return;
+      if (!ok) {
+        form.querySelector('.access-info').textContent = state.access.message || (state.access.open === false ?
+          '当前已关闭新授权。已授权用户可以继续使用。' : '尚未通过本轮授权，请输入授权码。');
+        return;
+      }
+      var shouldResume = intent === accessIntent;
+      closeModal();
+      toast('success','授权成功','');
+      if (shouldResume && resume) resume();
+    }
+    retry.onclick = function () { verify(); };
+    form.onsubmit = function (ev) {
+      ev.preventDefault();
+      var code = input.value.trim();
+      if (code) verify(code);
+      else { error.textContent = '请输入授权码'; error.classList.remove('hidden'); }
+    };
+  }
+
+  async function checkRuntimeAccess(code) {
+    if (state.mock) return false;
+    var seq = ++accessSequence;
+    var data;
+    try {
+      data = code ? await apiPost('/api/access/verify', {code:code}) : await apiGet('/api/access');
+      if (code && (!data || data.authorized !== true)) throw new Error('授权未通过');
+    } catch (err) {
+      if (code) throw err;
+      data = {authorized:false, message:'无法连接本地授权服务，请稍后重新检查。'};
+    }
+    if (seq !== accessSequence) return null;
+    var wasAllowed = state.access.allowed;
+    var allowed = applyAccess(data || {authorized:false});
+    if (allowed && !wasAllowed) {
+      syncKeyPresetsFromServer();
+      loadHistory();
+    }
+    return allowed;
+  }
+
+  async function initAccessView(view) {
+    var intent = accessIntent;
+    var allowed = await checkRuntimeAccess();
+    if (intent !== accessIntent || allowed === null) return;
+    if (view === 'catalog') setView(view);
+    if (view !== 'flasher' && view !== 'synergy') return;
+    if (allowed || state.mock) setView(view, allowed);
+    else openRuntimeAccess(function () { setView(view, true); });
+  }
+
+  async function requireAccess(resume) {
+    if (state.mock) { toast('info','示例预览不连接设备','请从本机工坊进入刷机台。'); return; }
+    if ($('access-form')) return;
+    if (!state.access.allowed && !state.access.message) { openRuntimeAccess(resume); return; }
+    var intent = ++accessIntent;
+    var ok = await checkRuntimeAccess();
+    if (intent !== accessIntent || ok === null) return;
+    if (!ok) openRuntimeAccess(resume);
+    else if (resume) resume();
+    else toast('success', '授权已恢复', '');
   }
 
   function deviceCardHtml(dev) {
@@ -660,11 +824,9 @@
         var d = deviceById(id); return d ? (d.model || d.name) : id;
       }).join(' / ')) : '—';
     }
-    if (els.btnGenerate) {
-      els.btnGenerate.disabled = !(n > 0 && state.key.valid) || state.generating;
-    }
+    if ($('prompt-access')) $('prompt-access').hidden = state.access.allowed;
+    syncGenerateButtons();
     if (els.btnDirectFlash) {
-      els.btnDirectFlash.disabled = !(n >= 1 && state.key.valid) || state.generating;
       var dfLbl = $('direct-flash-label');
       if (dfLbl) {
         dfLbl.textContent = n > 1 ? ('导入自动连刷队列 (' + n + ' 台)') : '免导出 · 一键直刷';
@@ -687,6 +849,7 @@
       else if (manualMissingCnt > 0) els.generateHint.textContent = n + ' 台（' + manualMissingCnt + ' 台需上传原厂固件）';
       else els.generateHint.textContent = n + ' 台就绪';
     }
+    if (!state.access.allowed && els.generateHint) els.generateHint.textContent = state.access.message ? '请重新检查授权' : '请先输入 QQ 群授权码';
     if (els.keyTarget) {
       els.keyTarget.textContent = n ? (n + ' 台') : '0 台';
       els.keyTarget.classList.toggle('is-ready', n > 0);
@@ -1493,6 +1656,7 @@
     renderKeyPresets();
     if (state.mock) return Promise.resolve(state.keyPresets);
     return apiGet('/api/key/presets').then(function (data) {
+      if (!state.access.allowed) return [];
       var remote = Array.isArray(data && data.presets) ? data.presets.map(normalizePresetItem).filter(Boolean) : [];
       var local = loadKeyPresetsLocal();
       if (remote.length) {
@@ -1551,28 +1715,31 @@
   }
 
   function deleteKeyPreset(presetId) {
+    if (!state.mock && !state.access.allowed) return requireAccess();
     var list = state.keyPresets || [];
     var hit = null;
     for (var i = 0; i < list.length; i++) {
       if (list[i].id === presetId) { hit = list[i]; break; }
     }
     if (!hit) return;
-    state.keyPresets = list.filter(function (p) { return p.id !== presetId; });
-    saveKeyPresetsLocal(state.keyPresets);
-    renderKeyPresets();
-    if (!state.mock) {
-      apiDelete('/api/key/presets/' + encodeURIComponent(presetId)).then(function (data) {
-        if (data && Array.isArray(data.presets)) {
-          state.keyPresets = data.presets.map(normalizePresetItem).filter(Boolean);
-          saveKeyPresetsLocal(state.keyPresets);
-          renderKeyPresets();
-        }
-      }).catch(function () {});
+    function finishDelete(next) {
+      state.keyPresets = next;
+      saveKeyPresetsLocal(next);
+      renderKeyPresets();
+      toast('info', '已删除密钥预设', '「' + hit.name + '」已移除');
     }
-    toast('info', '已删除密钥预设', '「' + hit.name + '」(0x' + hit.key + ') 已从本地缓存移除');
+    if (state.mock) return finishDelete(list.filter(function (p) { return p.id !== presetId; }));
+    return apiDelete('/api/key/presets/' + encodeURIComponent(presetId)).then(function (data) {
+      if (!state.access.allowed) return;
+      if (!data || !Array.isArray(data.presets)) throw new Error('未收到删除确认');
+      finishDelete(data.presets.map(normalizePresetItem).filter(Boolean));
+    }).catch(function (err) {
+      toast('error', '预设删除失败', err.message);
+    });
   }
 
   function openSaveKeyPresetModal(source) {
+    if (!state.mock && !state.access.allowed) return requireAccess(function () { openSaveKeyPresetModal(source); });
     var rawKey = currentActiveKeyHex(source);
     if (!rawKey) {
       toast('warning', '请先输入固件密钥', '请输入 1-4 位十六进制密钥（或点击「随机」）后再存为预设。');
@@ -1657,6 +1824,7 @@
         return;
       }
       apiPost('/api/key/presets', payload).then(function (data) {
+        if (!state.access.allowed) return;
         if (data && Array.isArray(data.presets)) {
           state.keyPresets = data.presets.map(normalizePresetItem).filter(Boolean);
         } else if (data && data.preset) {
@@ -1772,13 +1940,14 @@
   /* ----------------------------------------------------------- 固件上传 */
   function openUploadModal(dev) {
     if (!dev) return;
+    if (!state.mock && !state.access.allowed) return requireAccess(function () { openUploadModal(dev); });
     openModal(
       '<div class="modal-head"><h3>上传 ' + esc(dev.model || dev.name) + ' 原厂固件</h3>' +
         '<p>文件会被校验 sha256（只接受原厂版本），保存在 <code>' + esc((dev.firmware || {}).path || '') + '</code>。</p></div>' +
       '<div class="modal-body">' +
         '<div class="drop-hint" id="upload-drop"><span>' + svg(ICON.upload) + '</span>' +
-          '<strong>点击选择或拖拽 .bin 文件到这里</strong></div>' +
-        '<input type="file" id="upload-file" accept=".bin,application/octet-stream" class="sr-only">' +
+          '<strong>选择或拖入原厂 BIN、DFU 或 FRI 文件</strong></div>' +
+        '<input type="file" id="upload-file" accept=".bin,.dfu,.fri,application/octet-stream" class="sr-only">' +
         '<p class="modal-error hidden" id="upload-error"></p>' +
       '</div>' +
       '<div class="modal-actions"><button type="button" class="btn btn-ghost" data-close-modal>取消</button></div>'
@@ -1806,16 +1975,16 @@
 
   function uploadFirmware(dev, file) {
     if (!dev) return;
-    if (!/\.bin$/i.test(file.name)) {
-      if (dev.__showUploadError) dev.__showUploadError('请选择 .bin 原厂固件文件');
-      else toast('error', '文件类型不正确', '请选择 .bin 原厂固件');
+    if (!/\.(bin|dfu|fri)$/i.test(file.name)) {
+      if (dev.__showUploadError) dev.__showUploadError('请选择 BIN、DFU 或 FRI 原厂固件文件');
+      else toast('error', '文件类型不正确', '请选择 BIN、DFU 或 FRI 原厂固件');
       return;
     }
     var reader = new FileReader();
     reader.onload = function () {
       apiFetch('/api/firmware/upload?device=' + encodeURIComponent(dev.id), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/octet-stream', 'X-Filename': file.name },
+        headers: { 'Content-Type': 'application/octet-stream', 'X-Filename': encodeURIComponent(file.name) },
         body: reader.result
       }).then(function () {
         closeModal();
@@ -1879,6 +2048,7 @@
   }
 
   function fetchSingleFirmware(deviceId) {
+    if (!state.mock && !state.access.allowed) return requireAccess(function () { fetchSingleFirmware(deviceId); });
     if (!deviceId || state.fetchingDeviceIds[deviceId] || state.fetchingFirmware) return;
     state.fetchingDeviceIds[deviceId] = true;
     renderDevices();
@@ -1903,6 +2073,7 @@
   }
 
   function autoFetchFirmware() {
+    if (!state.mock && !state.access.allowed) return requireAccess(autoFetchFirmware);
     if (state.fetchingFirmware) return;
     var missingCount = 0;
     var fetchableMissing = 0;
@@ -1958,21 +2129,22 @@
   }
 
   /* ------------------------------------------------------------- 生成 */
+  function syncGenerateButtons() {
+    var disabled = !state.selected.size || !state.key.valid || state.generating || !state.access.allowed;
+    if (els.btnGenerate) els.btnGenerate.disabled = disabled;
+    if (els.btnDirectFlash) els.btnDirectFlash.disabled = disabled;
+  }
+
   function setGenerating(on) {
     state.generating = on;
+    syncGenerateButtons();
     if (els.generateSpinner) els.generateSpinner.classList.toggle('hidden', !on);
-    if (els.btnGenerate) {
-      els.btnGenerate.disabled = on || !(state.selected.size > 0 && state.key.valid);
-      els.btnGenerate.classList.toggle('spinning', on);
-    }
-    if (els.btnDirectFlash) {
-      els.btnDirectFlash.disabled = on || !(state.selected.size === 1 && state.key.valid);
-    }
+    if (els.btnGenerate) els.btnGenerate.classList.toggle('spinning', on);
     if (els.generateLabel) els.generateLabel.textContent = on ? '正在生成…' : '生成并导出';
     syncWizardGates();
   }
 
-  function renderProgress(hasAutoFetch) {
+  function renderProgress() {
     if (!els.panelResult) return;
     els.panelResult.classList.remove('hidden');
     if (els.resultPill) els.resultPill.textContent = '生成中';
@@ -1982,39 +2154,36 @@
         '<div class="progress-card">' +
           '<div class="progress-head">' +
             '<span class="spinner-lg spinning" aria-hidden="true"></span>' +
-            '<div><h3>正在生成固件…</h3><p class="progress-note">' +
-              (hasAutoFetch ? '含缺失原厂固件自动从神牛官网拉取、SHA-256 校验、补丁与打包，请稍候。' : '补丁、打包与离线验证在服务端完成，请稍候。') +
-            '</p></div>' +
+            '<div role="status"><h3>正在提交生成请求…</h3>' +
+              '<p class="progress-note">已选择 ' + state.selected.size + ' 个机型</p></div>' +
           '</div>' +
-          '<ul class="progress-steps" id="progress-steps">' +
-            '<li class="progress-step is-done" data-step="0"><span class="step-dot"></span>校验密钥</li>' +
-            '<li class="progress-step" data-step="1"><span class="step-dot"></span>' + (hasAutoFetch ? '拉取并校验原厂固件' : '读取原厂固件') + '</li>' +
-            '<li class="progress-step" data-step="2"><span class="step-dot"></span>原位打补丁</li>' +
-            '<li class="progress-step" data-step="3"><span class="step-dot"></span>验证并导出</li>' +
-          '</ul>' +
+          '<progress aria-label="已生成机型数" max="' + state.selected.size + '"></progress>' +
         '</div>';
-      var steps = els.resultRoot.querySelectorAll('.progress-step');
-      var i = 0;
-      var timer = setInterval(function () {
-        i += 1;
-        if (i >= steps.length || !document.body.contains(steps[0])) { clearInterval(timer); return; }
-        steps[i].classList.add('is-done');
-      }, 900);
-      state._progressTimer = timer;
     }
   }
 
+  function updateGenerationProgress(event) {
+    var card = els.resultRoot && els.resultRoot.querySelector('.progress-card');
+    if (!card || !state.generating) return;
+    var titles = {fetch:'正在获取原厂固件', queued:'等待生成', patch:'正在生成固件', verify:'正在离线验证',
+                  package:'正在打包 ZIP', confirm:'正在确认导出授权'};
+    var dev = event.device && deviceById(event.device);
+    var name = dev ? dev.model || dev.name || dev.id : '';
+    card.querySelector('h3').textContent = (titles[event.phase] || '正在处理') + (name ? ' · ' + name : '');
+    card.querySelector('.progress-note').textContent = '已处理 ' + event.complete + ' / ' + event.total + ' 个机型';
+    var bar = card.querySelector('progress');
+    bar.max = event.total;
+    bar.value = event.complete;
+  }
+
   function generate() {
+    if (!state.access.allowed) { openRuntimeAccess(); return; }
     if (state.generating) return;
     if (!state.selected.size) { toast('warning', '还没有选择设备', '请至少勾选一台设备。'); return; }
     if (!state.key.valid) { toast('warning', '密钥不合法', '请输入合法的 4 位十六进制密钥。'); return; }
-    var hasAutoFetch = Array.from(state.selected).some(function (id) {
-      var d = deviceById(id);
-      var fw = (d && d.firmware) || {};
-      return !fw.matches && !!fw.fetchable;
-    });
+    state.build = null;
     setGenerating(true);
-    renderProgress(hasAutoFetch);
+    renderProgress();
     gotoStep(3, { silent: true });
     var body = {
       key: state.key.hex,
@@ -2026,8 +2195,8 @@
     };
     var activeOpts = collectNonDefaultOptions();
     if (activeOpts) body.options = activeOpts;
-    apiPost('/api/generate', body).then(function (data) {
-      if (state._progressTimer) clearInterval(state._progressTimer);
+    apiPost('/api/generate', body, updateGenerationProgress).then(function (data) {
+      if (!state.mock && !state.access.allowed) return;
       var fetchedList = (data && data.fetched) || (data && data.build && data.build.fetched) || [];
       state.build = data.build;
       if (fetchedList.length && state.build) state.build.fetched = fetchedList;
@@ -2040,7 +2209,7 @@
         : (data.build.files.length + ' 个文件，向下查看下载与刷写步骤。');
       toast('success', '固件生成完成', msg);
     }).catch(function (err) {
-      if (state._progressTimer) clearInterval(state._progressTimer);
+      if (!state.mock && !state.access.allowed) return;
       renderGenerateError(err);
       toast('error', '生成失败', err.message);
     }).then(function () {
@@ -2376,6 +2545,10 @@
     if (!els.historyRoot) return;
     var builds = state.history || [];
     if (els.historyCount) els.historyCount.textContent = builds.length + ' 条';
+    if (!state.mock && !state.access.allowed) {
+      els.historyRoot.innerHTML = '<div class="empty"><strong>授权后可查看本机生成记录</strong></div>';
+      return;
+    }
     if (!builds.length) {
       els.historyRoot.innerHTML =
         '<div class="empty"><span class="empty-icon">' + svg(ICON.clock) + '</span>' +
@@ -2499,16 +2672,21 @@
   }
 
   function loadHistory() {
+    if (!state.mock && !state.access.allowed) { renderHistory(); return Promise.resolve(false); }
     return apiGet('/api/builds').then(function (data) {
+      if (!state.mock && !state.access.allowed) return false;
       state.history = (data.builds || []).slice(0, 20);
       renderHistory();
+      return true;
     }).catch(function () {
-      if (!state.mock) renderHistoryEmptyOffline();
+      if (!state.mock && state.access.allowed) renderHistoryEmptyOffline();
+      return false;
     });
   }
 
   function bootData() {
-    loadDevices().then(function () { loadHistory(); }).catch(function () { /* handled */ });
+    var refreshHistory = state.mock || state.access.allowed;
+    loadDevices().then(function () { if (refreshHistory && state.access.allowed) loadHistory(); }).catch(function () { /* handled */ });
   }
 
   /* ------------------------------------------------------------ 事件 */
@@ -2558,7 +2736,8 @@
     }
     var hint2 = $('wiz2-hint');
     if (hint2) {
-      if (state.generating) hint2.textContent = '正在生成…';
+      if (!state.access.allowed) hint2.textContent = state.access.message ? '请重新检查授权' : '请先输入 QQ 群授权码';
+      else if (state.generating) hint2.textContent = '正在生成…';
       else if (!keyOk) hint2.textContent = '待输入合法 4 位十六进制密钥';
       else if (n === 0) hint2.textContent = '待勾选设备';
       else hint2.textContent = '就绪 · 点击「生成并导出」';
@@ -2724,8 +2903,8 @@
       });
     }
     if (els.btnRefreshHistory) els.btnRefreshHistory.addEventListener('click', function () {
-      loadHistory();
-      toast('info', '历史已刷新', '');
+      if (!state.mock && !state.access.allowed) return requireAccess(loadHistory);
+      loadHistory().then(function (ok) { if (ok) toast('info', '历史已刷新', ''); });
     });
     var jumpHist = $('btn-jump-history');
     if (jumpHist) jumpHist.addEventListener('click', function () {
@@ -2734,7 +2913,7 @@
     });
     document.addEventListener('keydown', function (ev) {
       if (ev.key === 'Escape') { closeModal(); return; }
-      if (ev.key === 'Enter' && !isTypingTarget(document.activeElement) && !state.generating) {
+      if (ev.key === 'Enter' && !document.activeElement.closest('button,summary,a,[role=dialog]') && !isTypingTarget(document.activeElement) && !state.generating) {
         if (state.activeView === 'studio' && state.wizardStep === 2 && state.selected.size > 0 && state.key.valid) {
           ev.preventDefault();
           generate();
@@ -2892,7 +3071,13 @@
     });
   }
 
-  function setView(viewName) {
+  function setView(viewName, checked) {
+    ++accessIntent;
+    if ((viewName === 'flasher' || viewName === 'synergy') && !checked &&
+        !(viewName === 'flasher' && flasherIsJobActive())) {
+      requireAccess(function () { setView(viewName, true); });
+      return;
+    }
     var next = (viewName === 'catalog' || viewName === 'synergy' || viewName === 'flasher') ? viewName : 'studio';
     state.activeView = next;
     var views = {
@@ -3304,8 +3489,8 @@
             resolve({ ok: true, device: devId, matches: true, sha256: 'mock', size: 0 });
           } else if (p === '/api/android-trigger/info') {
             resolve({
-              ok: true, available: true, version: '4.4.0', filename: 'GodoxX3FloatingTrigger-debug.apk',
-              size: 32026660, sha256: fakeSha('apk-4.4.0'), download: '/api/android-trigger/apk',
+              ok: true, available: true, version: '4.4.1', filename: 'GodoxX3FloatingTrigger-debug.apk',
+              size: 0, sha256: fakeSha('apk-4.4.1'), download: '/api/android-trigger/apk',
               supports: [
                 'X3 / X2T / XProII 全系 (Type-C USB HID 亚毫秒手机直连引闪)',
                 'X3 Pro 全系 (BLE 蓝牙直连引闪)',
@@ -3583,7 +3768,7 @@
 
   function renderSynergyApk() {
     var apk = state.synergy.apk || {};
-    var ver = apk.version || '3.0.0';
+    var ver = apk.version || '4.4.1';
     var verEl = $('syn-apk-ver');
     var dlEl = $('syn-apk-dl');
     var sizeEl = $('syn-apk-size');
@@ -4464,7 +4649,8 @@
     // 队列计数与生效参数已直接内联在队列卡中呈现
   }
 
-  function directFlashFromWizard() {
+  function directFlashFromWizard(checked) {
+    if (checked !== true) return requireAccess(function () { directFlashFromWizard(true); });
     if (state.selected.size < 1 || !state.key.valid) return;
     var pickedIds = Array.from(state.selected);
     state.flasher.directKind = 'patch';
@@ -4486,7 +4672,7 @@
     saveFlasherPrefs();
     syncFlasherUnifiedDOM();
     setFlasherSourceMode('direct');
-    setView('flasher');
+    setView('flasher', true);
     renderFlasherQueue();
 
     if (pickedIds.length > 1) {
@@ -4836,9 +5022,10 @@
     renderFlasherJob();
   }
 
-  function openFlasherWithBuild(buildId, filename) {
+  function openFlasherWithBuild(buildId, filename, checked) {
+    if (!checked) return requireAccess(function () { openFlasherWithBuild(buildId,filename,true); });
     setFlasherSourceMode('file');
-    setView('flasher');
+    setView('flasher', true);
     flasherInspectBuild(buildId, filename);
   }
 
@@ -4884,6 +5071,7 @@
   }
 
   function flasherScanDevices(showToast, onDone, silent) {
+    if (!state.access.allowed || state.mock) return;
     if (state.flasher.scanning) { if (onDone) onDone(); return; }
     if (silent && flasherIsJobActive()) { if (onDone) onDone(); return; }
     if (state.mock) {
@@ -5539,6 +5727,7 @@
   }
 
   function flasherRunDirect(explicitDeviceId, explicitUsbId, devOpts, userConfirmed) {
+    if (!state.access.allowed) { openRuntimeAccess(); return; }
     if (flasherIsJobActive()) return;
     if (!isFlasherUnifiedReady()) {
       toast('warning', '请先配置统一密钥', '请输入 1-4 位十六进制密钥，或切换为「原厂固件恢复」。');
@@ -5639,6 +5828,7 @@
   }
 
   function flasherStartJob(userConfirmed) {
+    if (!state.access.allowed || state.mock) return openRuntimeAccess();
     if (flasherIsJobActive()) return;
     if (state.flasher.sourceMode === 'direct') {
       var resTarget = resolveDirectPrimaryTarget();
@@ -5910,7 +6100,6 @@
     bindSynergyEvents();
     bindFlasherEvents();
     syncArSecretDOM();
-    syncKeyPresetsFromServer();
     if (window.StudioIcons && typeof window.StudioIcons.hydrate === 'function') {
       window.StudioIcons.hydrate(document);
     }
@@ -5926,14 +6115,18 @@
       setStatus('loading', '连接中');
     }
 
+    $('prompt-access').onclick = $('runtime-access-btn').onclick = function () {
+      if (!state.access.allowed && !state.access.message) return openRuntimeAccess();
+      requireAccess();
+    };
+    $('runtime-access-btn').hidden = state.mock;
     bootData();
+    if (state.mock) state.access.allowed = true;
     updateSelectionUI();
     var viewParam = '';
     try { viewParam = new URLSearchParams(window.location.search).get('view') || ''; } catch (e) {}
     if (!viewParam && window.location.hash) viewParam = window.location.hash.replace(/^#/, '');
-    if (viewParam === 'flasher' || viewParam === 'synergy' || viewParam === 'catalog') {
-      setView(viewParam);
-    }
+    initAccessView(viewParam);
     if (/(?:^|[?&])desktop=1(?:&|$)/.test(window.location.search)) {
       var pingDesktop = function () { fetch('/api/app/ping', { cache: 'no-store' }).catch(function () {}); };
       pingDesktop();

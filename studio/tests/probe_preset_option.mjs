@@ -20,6 +20,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { pythonExecutable } from './python_executable.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const APP_JS = path.resolve(HERE, '../static/app.js');
@@ -73,7 +74,7 @@ import { execFileSync } from 'node:child_process';
 
 const REPO = path.resolve(HERE, '../..');
 const KEYPATCH = path.join(REPO, 'keypatch');
-const PY = process.env.PYTHON || path.join(REPO, '.venv', 'bin', 'python');
+const PY = pythonExecutable(REPO);
 
 const DUMP_PY = `
 import json, sys
@@ -95,10 +96,10 @@ print(json.dumps(out, ensure_ascii=True))
 
 let DEVICES;
 try {
-  const raw = execFileSync(PY, ['-c', DUMP_PY], { cwd: REPO, encoding: 'utf8' });
+  const raw = execFileSync(PY, ['-X', 'utf8', '-c', DUMP_PY], { cwd: REPO, encoding: 'utf8' });
   DEVICES = JSON.parse(raw.trim().split('\n').pop());
 } catch (err) {
-  console.error('[ERROR] 无法从后端取真实 options（需要 .venv/bin/python 与 keypatch 可用）');
+  console.error('[ERROR] 无法从后端取真实 options，请检查 Python 与 keypatch 环境', PY);
   console.error(String(err && err.message || err).split('\n').slice(0, 6).join('\n'));
   process.exit(2);
 }

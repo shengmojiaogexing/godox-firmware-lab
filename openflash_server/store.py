@@ -17,6 +17,7 @@ import sys
 import tempfile
 import time
 import zipfile
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -79,28 +80,48 @@ def private_key_path() -> Path:
 
 def session_secret() -> bytes:
     p = DATA_ROOT / "signing" / "session_secret"
-    if p.is_file():
-        return p.read_text(encoding="utf-8").strip().encode("utf-8")
-    ensure_dirs()
-    val = secrets.token_hex(32)
-    p.write_text(val, encoding="utf-8")
-    try:
-        os.chmod(p, 0o600)
-    except OSError:
-        pass
-    return val.encode("utf-8")
+    if not p.exists():
+        ensure_dirs()
+        # 各工作进程只发布完整文件。先启动的进程已保存的值绝不能被覆盖。
+        with tempfile.NamedTemporaryFile(dir=p.parent, delete=False) as fh:
+            tmp = Path(fh.name)
+            fh.write(secrets.token_hex(32).encode("ascii"))
+        try:
+            os.link(tmp, p)
+        except FileExistsError:
+            pass
+        finally:
+            tmp.unlink(missing_ok=True)
+    value = p.read_bytes().strip()
+    if not value:
+        raise RuntimeError("授权服务配置不完整")
+    return value
 
 
 def db_path() -> Path:
     return DATA_ROOT / "openflash.db"
 
 
+class _Connection(sqlite3.Connection):
+    """Retain the connection API used by release tools and close after a transaction."""
+
+    def __exit__(self, *exc):
+        try:
+            return super().__exit__(*exc)
+        finally:
+            self.close()
+
+
 def db() -> sqlite3.Connection:
     ensure_dirs()
-    con = sqlite3.connect(str(db_path()), timeout=20)
-    con.row_factory = sqlite3.Row
-    con.execute("PRAGMA journal_mode=WAL")
-    return con
+    con = sqlite3.connect(str(db_path()), timeout=20, factory=_Connection)
+    try:
+        con.row_factory = sqlite3.Row
+        con.execute("PRAGMA journal_mode=WAL")
+        return con
+    except BaseException:
+        con.close()
+        raise
 
 
 def init_db() -> None:
@@ -116,6 +137,11 @@ def init_db() -> None:
                 disabled INTEGER DEFAULT 0,
                 created_at TEXT NOT NULL,
                 created_by TEXT DEFAULT ''
+            );
+            CREATE TABLE IF NOT EXISTS admin_sessions (
+                token_hash TEXT PRIMARY KEY,
+                user_id INTEGER,
+                expires INTEGER NOT NULL
             );
             CREATE TABLE IF NOT EXISTS announcements (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -247,6 +273,115 @@ def audit(actor: str, role: str, action: str, detail: str = "") -> None:
         pass
 
 
+def access_hash(code: str) -> str:
+    return hmac.new(session_secret(), ("access-code:" + code.strip()).encode(), "sha256").hexdigest()
+
+
+def _access_values(con):
+    return {r["key"]: r["value"] for r in con.execute("SELECT key,value FROM state WHERE key GLOB 'access_*'")}
+
+
+def _access_public(values):
+    return {"open": values.get("access_open") == "1",
+            "epoch": int(values.get("access_epoch", "1")),
+            "qq_group": values.get("access_qq_group", "546820728"),
+            "has_code": bool(values.get("access_code_hash")),
+            "rotated_at": values.get("access_rotated_at", "")}
+
+
+def access_snapshot() -> dict[str, Any]:
+    with db() as con:
+        return _access_public(_access_values(con))
+
+
+class AccessConflict(ValueError):
+    """管理员操作时，页面中的轮次已过期。"""
+
+
+def _access_current(con, expected_epoch):
+    con.execute("BEGIN IMMEDIATE")
+    current = _access_public(_access_values(con))
+    if expected_epoch is not None and (type(expected_epoch) is not int or current["epoch"] != expected_epoch):
+        raise AccessConflict("授权轮次已变更，请刷新后核对")
+    return current
+
+
+def access_rotate(open_download: bool, actor: str, role: str, qq_group: str = "",
+                  *, expected_epoch: int | None = None, only_if_closed: bool = False) -> dict[str, Any]:
+    if role != "admin" or type(open_download) is not bool:
+        raise ValueError("需要管理员权限和明确的开放状态")
+    if not open_download:
+        return access_set_open(False, actor, role, expected_epoch=expected_epoch)
+    if not isinstance(qq_group, str) or (qq_group and not re.fullmatch(r"[1-9][0-9]{4,11}", qq_group)):
+        raise ValueError("请填写正确的 QQ 群号")
+    with db() as con:
+        current = _access_current(con, expected_epoch)
+        if only_if_closed and current["open"] and current["has_code"]:
+            return current
+        epoch = current["epoch"] + 1
+        code = f"OF-{epoch}-{secrets.token_hex(6).upper()}"
+        changes = {"access_open": "1", "access_epoch": str(epoch), "access_code_hash": access_hash(code),
+                   "access_qq_group": qq_group or current["qq_group"], "access_rotated_at": now_iso()}
+        con.executemany("INSERT OR REPLACE INTO state(key,value) VALUES(?,?)", changes.items())
+        con.execute("INSERT INTO audit(ts,actor,role,action,detail) VALUES(?,?,?,?,?)",
+                    (now_iso(), actor, role, "access.rotate", f"epoch={epoch}"))
+    return {**_access_public(changes), "code": code}
+
+
+def access_set_open(open_download: bool, actor: str, role: str, *,
+                    expected_epoch: int | None = None) -> dict[str, Any]:
+    if role != "admin" or type(open_download) is not bool:
+        raise ValueError("需要管理员权限和明确的开放状态")
+    if open_download:
+        return access_rotate(True, actor, role, expected_epoch=expected_epoch, only_if_closed=True)
+    with db() as con:
+        current = _access_current(con, expected_epoch)
+        if current["open"]:
+            con.execute("INSERT OR REPLACE INTO state(key,value) VALUES('access_open','0')")
+            con.execute("INSERT INTO audit(ts,actor,role,action,detail) VALUES(?,?,?,?,?)",
+                        (now_iso(), actor, role, "access.close", f"epoch={current['epoch']}"))
+        return dict(current, open=False)
+
+
+def _access_token(epoch, platform, client_id):
+    payload = json.dumps(["access-v1", epoch, platform, client_id], separators=(",", ":")).encode()
+    return hmac.new(session_secret(), payload, "sha256").hexdigest()
+
+
+def validate_access_client(platform: str, client_id: str) -> None:
+    if (platform not in ("windows", "android") or not isinstance(client_id, str)
+            or not 1 <= len(client_id) <= 128 or not client_id.isprintable()
+            or client_id != client_id.strip()):
+        raise ValueError("客户端信息有误")
+
+
+class InvalidAccessCode(ValueError):
+    """A rejected code, separate from an operator closing new authorizations."""
+
+
+def access_verify_code(code: str, platform: str, client_id: str) -> dict[str, Any]:
+    validate_access_client(platform, client_id)
+    with db() as con:
+        values = _access_values(con)
+    snap = _access_public(values)
+    if not snap["open"]:
+        raise ValueError("当前未开放新授权，已授权用户可继续使用")
+    if (not isinstance(code, str) or not 1 <= len(code) <= 64 or not code.isascii()
+            or not hmac.compare_digest(access_hash(code), values.get("access_code_hash", ""))):
+        raise InvalidAccessCode("授权码不正确或已过期")
+    return {"ok": True, "token": _access_token(snap["epoch"], platform, client_id),
+            "epoch": snap["epoch"], "platform": platform, "client_id": client_id, "qq_group": snap["qq_group"]}
+
+
+def access_check(token: str, platform: str, client_id: str) -> dict[str, Any]:
+    validate_access_client(platform, client_id)
+    snap = access_snapshot()
+    expected = _access_token(snap["epoch"], platform, client_id)
+    valid = (snap["has_code"] and isinstance(token, str) and len(token) == 64
+             and token.isascii() and hmac.compare_digest(token, expected))
+    return {"ok": True, **snap, "authorized": valid}
+
+
 # --------------------------------------------------------------------------- #
 # 密码 / 会话
 # --------------------------------------------------------------------------- #
@@ -273,8 +408,10 @@ def authenticate(username: str, password: str) -> dict[str, Any] | None:
     if not username or not password:
         return None
     admin_user, admin_pass = admin_credentials()
-    if admin_pass and username == admin_user and hmac.compare_digest(password, admin_pass):
-        return {"username": username, "role": "admin", "display_name": "管理员", "source": "env"}
+    if username == admin_user:
+        if admin_pass and hmac.compare_digest(password.encode(), admin_pass.encode()):
+            return {"username": username, "role": "admin", "display_name": "管理员", "source": "env"}
+        return None
     with db() as con:
         row = con.execute("SELECT * FROM users WHERE username=?", (username,)).fetchone()
     if row and not row["disabled"] and verify_password(password, row["password_hash"]):
@@ -282,22 +419,63 @@ def authenticate(username: str, password: str) -> dict[str, Any] | None:
     return None
 
 
-def make_session(user: dict[str, Any]) -> str:
-    payload = {"u": user["username"], "r": user["role"], "d": user.get("display_name", ""), "exp": int(time.time()) + SESSION_HOURS * 3600}
+def _session_signature(body: str, admin: tuple[str, str] | None) -> str:
+    # Bind an environment-admin login to the credentials used to log in.
+    # Only the public session body and signature go into the cookie. A
+    # credential change must not also revoke application access receipts.
+    message = body.encode("ascii") if admin is None else canonical_json(["admin-session", body, *admin])
+    return hmac.new(session_secret(), message, hashlib.sha256).hexdigest()
+
+
+def make_session(user: dict[str, Any], *, login_password: str | None = None) -> str:
+    payload = {"u": user["username"], "r": user["role"], "d": user.get("display_name", ""),
+               "exp": int(time.time()) + SESSION_HOURS * 3600, "sid": secrets.token_hex(16)}
     body = base64.urlsafe_b64encode(canonical_json(payload)).decode("ascii").rstrip("=")
-    sig = hmac.new(session_secret(), body.encode("ascii"), hashlib.sha256).hexdigest()
-    return body + "." + sig
+    admin = None
+    if user.get("id") is None:
+        admin = (user["username"], login_password) if login_password is not None else admin_credentials()
+    sig = _session_signature(body, admin)
+    token = body + "." + sig
+    with db() as con:
+        con.execute("DELETE FROM admin_sessions WHERE expires<=?", (int(time.time()),))
+        con.execute("INSERT INTO admin_sessions(token_hash,user_id,expires) VALUES(?,?,?)",
+                    (sha256_bytes(token.encode()), user.get("id"), payload["exp"]))
+    return token
+
+
+def revoke_session(token: str) -> None:
+    if token:
+        with db() as con:
+            con.execute("DELETE FROM admin_sessions WHERE token_hash=?", (sha256_bytes(token.encode()),))
 
 
 def parse_session(token: str) -> dict[str, Any] | None:
     try:
         body, sig = token.split(".", 1)
-        expect = hmac.new(session_secret(), body.encode("ascii"), hashlib.sha256).hexdigest()
-        if not hmac.compare_digest(sig, expect):
-            return None
-        payload = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)).decode("utf-8"))
-        if int(payload.get("exp", 0)) < time.time():
-            return None
+        token_hash = sha256_bytes(token.encode())
+        with db() as con:
+            session = con.execute("SELECT user_id FROM admin_sessions WHERE token_hash=? AND expires>?",
+                                  (token_hash, int(time.time()))).fetchone()
+            if not session:
+                return None
+            credentials = admin_credentials() if session["user_id"] is None else None
+            if not hmac.compare_digest(sig, _session_signature(body, credentials)):
+                con.execute("DELETE FROM admin_sessions WHERE token_hash=?", (token_hash,))
+                return None
+            payload = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)).decode("utf-8"))
+            if int(payload.get("exp", 0)) <= time.time():
+                return None
+            if credentials is not None:
+                admin, password = credentials
+                if not password or payload.get("u") != admin or payload.get("r") != "admin":
+                    return None
+            else:
+                row = con.execute("SELECT username,role,display_name,disabled FROM users WHERE id=?",
+                                  (session["user_id"],)).fetchone()
+                if (not row or row["disabled"] or row["username"] != payload.get("u")
+                        or row["role"] != payload.get("r")):
+                    return None
+                payload["d"] = row["display_name"] or row["username"]
         return {
             "username": str(payload.get("u") or ""),
             "role": str(payload.get("r") or ""),
@@ -330,26 +508,12 @@ def sign_bytes(data: bytes) -> str:
 # --------------------------------------------------------------------------- #
 # 内容包：构建、校验、发布
 # --------------------------------------------------------------------------- #
-CONTENT_EXCLUDE_TOP = {"verify_%", "selftest.py", "call_harness.py", "KEY.txt", "KEY.example.txt"}
-
-
 def _is_content_file(rel: str) -> bool:
     rel = rel.replace("\\", "/")
-    if "__pycache__" in rel or rel.endswith((".pyc", ".pyo", ".bak")):
-        return False
-    if not rel.startswith("keypatch/"):
-        return False
-    rest = rel[len("keypatch/"):]
-    if rest.startswith("dev/") or rest.startswith("out/"):
-        return False
-    if "/" in rest:
-        if rest.startswith(("devices/", "families/")):
-            return rest.endswith(".py")
-        return False
-    name = rest
-    if name.startswith("verify_") or name in ("selftest.py", "call_harness.py", "KEY.txt", "KEY.example.txt"):
-        return False
-    return name.endswith(".py")
+    # Keep this in step with openflash_update._valid_pack_member.
+    return (bool(re.fullmatch(r"keypatch/(?:(?:devices|families)/)?[A-Za-z_][A-Za-z0-9_]*\.py", rel))
+            and not rel.startswith("keypatch/verify_")
+            and rel not in ("keypatch/selftest.py", "keypatch/call_harness.py"))
 
 
 def validate_keypatch_tree(tree_dir: Path, timeout: int = 180) -> tuple[bool, str]:
@@ -357,14 +521,14 @@ def validate_keypatch_tree(tree_dir: Path, timeout: int = 180) -> tuple[bool, st
     try:
         r1 = subprocess.run(
             [sys.executable, "-m", "compileall", "-q", "keypatch"],
-            cwd=str(tree_dir), capture_output=True, text=True, timeout=timeout,
+            cwd=str(tree_dir), capture_output=True, encoding="utf-8", errors="replace", timeout=timeout,
             env={**os.environ, "PYTHONUTF8": "1"},
         )
         if r1.returncode != 0:
             return False, ("compileall failed: " + (r1.stdout or "") + (r1.stderr or ""))[-4000:]
         r2 = subprocess.run(
             [sys.executable, "keypatch/keypatch.py", "list"],
-            cwd=str(tree_dir), capture_output=True, text=True, timeout=timeout,
+            cwd=str(tree_dir), capture_output=True, encoding="utf-8", errors="replace", timeout=timeout,
             env={**os.environ, "PYTHONUTF8": "1"},
         )
         if r2.returncode != 0:
@@ -381,15 +545,24 @@ def validate_keypatch_tree(tree_dir: Path, timeout: int = 180) -> tuple[bool, st
 
 def _collect_content(tree_dir: Path) -> dict[str, bytes]:
     kp = tree_dir / "keypatch"
-    if not kp.is_dir():
+    if not kp.is_dir() or kp.is_symlink() or kp.resolve().parent != tree_dir.resolve():
         raise ValueError("content tree has no keypatch/ directory")
     files: dict[str, bytes] = {}
+    names = set()
+    total = 0
     for p in sorted(kp.rglob("*")):
         if not p.is_file():
             continue
         rel = p.relative_to(tree_dir).as_posix()
         if not _is_content_file(rel):
             continue
+        if (p.is_symlink() or p.parent.is_symlink() or p.resolve() != tree_dir.resolve() / rel
+                or rel.casefold() in names or "\\" in rel):
+            raise ValueError("linked or duplicate content file")
+        names.add(rel.casefold())
+        total += p.stat().st_size
+        if total > 127 * 1024 * 1024 or len(names) > 4998:
+            raise ValueError("content pack too large")
         files[rel] = p.read_bytes()
     if "keypatch/common.py" not in files or "keypatch/devices/__init__.py" not in files:
         raise ValueError("content tree missing keypatch/common.py or keypatch/devices/__init__.py")
@@ -401,7 +574,8 @@ def build_content_pack(tree_dir: Path, *, version: str, notes: str = "", commit:
     """从源码树生成签名内容包（不发布）。返回 metadata 并写入 data_root/content/packs。"""
     ensure_dirs()
     version = (version or "").strip()
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{2,63}", version):
+    if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{2,63}", version)
+            or version.endswith(".") or version.lower() == "current.json"):
         raise ValueError("invalid content version")
     min_core = dict(min_core or MIN_CORE)
     files = _collect_content(Path(tree_dir))
@@ -421,25 +595,29 @@ def build_content_pack(tree_dir: Path, *, version: str, notes: str = "", commit:
     sig = sign_bytes(pack_bytes)
     filename = f"openflash-content-{version}.zip"
     dest = DATA_ROOT / "content" / "packs" / filename
-    tmp = DATA_ROOT / "tmp" / (filename + ".tmp")
-    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("openflash-pack.json", pack_bytes)
-        zf.writestr("openflash-pack.sig", sig)
-        for rel, data in files.items():
-            zf.writestr(rel, data)
-    os.replace(tmp, dest)
-    zip_sha = sha256_file(dest)
-    size = dest.stat().st_size
-    with db() as con:
-        con.execute(
-            """INSERT INTO content_releases(version,filename,sha256,size,min_core_json,commit_sha,notes,status,published_at,created_by,created_by_role,pack_sha256)
-               VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
-               ON CONFLICT(version) DO UPDATE SET filename=excluded.filename,sha256=excluded.sha256,size=excluded.size,
-                 min_core_json=excluded.min_core_json,commit_sha=excluded.commit_sha,notes=excluded.notes,published_at=excluded.published_at,
-                 pack_sha256=excluded.pack_sha256""",
-            (version, filename, zip_sha, size, json.dumps(min_core, ensure_ascii=False), commit or "", notes or "", "ready",
-             now_iso(), "", "", sha256_bytes(pack_bytes)),
-        )
+    # A release URL identifies immutable bytes, even while it is still a draft.
+    with tempfile.TemporaryDirectory(dir=DATA_ROOT / "tmp") as staging:
+        tmp = Path(staging) / filename
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("openflash-pack.json", pack_bytes)
+            zf.writestr("openflash-pack.sig", sig)
+            for rel, data in files.items():
+                zf.writestr(rel, data)
+        zip_sha = sha256_file(tmp)
+        size = tmp.stat().st_size
+        with db() as con:
+            con.execute("BEGIN IMMEDIATE")
+            if dest.exists() or con.execute(
+                "SELECT 1 FROM content_releases WHERE version=?", (version,)
+            ).fetchone():
+                raise ValueError("内容包版本已存在，请使用新版本号")
+            con.execute(
+                """INSERT INTO content_releases(version,filename,sha256,size,min_core_json,commit_sha,notes,status,published_at,created_by,created_by_role,pack_sha256)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (version, filename, zip_sha, size, json.dumps(min_core, ensure_ascii=False), commit or "", notes or "", "ready",
+                 now_iso(), "", "", sha256_bytes(pack_bytes)),
+            )
+            os.replace(tmp, dest)
     return {"version": version, "filename": filename, "sha256": zip_sha, "size": size,
             "min_core": min_core, "commit": commit or "", "notes": notes or "",
             "pack_sha256": sha256_bytes(pack_bytes)}
@@ -451,13 +629,14 @@ def content_url(version: str, filename: str) -> str:
 
 def publish_content(version: str, actor: str, role: str) -> dict[str, Any]:
     with db() as con:
+        con.execute("BEGIN IMMEDIATE")
         row = con.execute("SELECT * FROM content_releases WHERE version=?", (version,)).fetchone()
-    if not row:
-        raise ValueError("content release not found")
-    if not (DATA_ROOT / "content" / "packs" / row["filename"]).is_file():
-        raise ValueError("content pack file missing on disk")
-    state_set("content_current", version)
-    with db() as con:
+        if not row:
+            raise ValueError("content release not found")
+        path = DATA_ROOT / "content" / "packs" / row["filename"]
+        if not path.is_file() or path.is_symlink() or sha256_file(path) != row["sha256"]:
+            raise ValueError("content pack file missing or changed")
+        con.execute("INSERT OR REPLACE INTO state(key,value) VALUES('content_current',?)", (version,))
         con.execute("UPDATE content_releases SET status='published', published_at=? WHERE version=?", (now_iso(), version))
         con.execute("UPDATE content_releases SET status='superseded' WHERE version<>? AND status='published'", (version,))
     audit(actor, role, "content.publish", version)
@@ -493,6 +672,7 @@ def content_manifest_for(platform: str, core_version: str) -> dict[str, Any] | N
     return {
         "version": cur["version"],
         "sha256": cur["sha256"],
+        "pack_sha256": cur.get("pack_sha256", ""),
         "size": cur["size"],
         "url": cur["url"],
         "commit": cur.get("commit_sha", ""),
@@ -533,7 +713,7 @@ def core_file_url(platform: str, filename: str) -> str:
     return f"{PUBLIC_BASE}/files/core/{platform}/{filename}"
 
 
-def write_core_manifest(platform: str, release: dict[str, Any]) -> dict[str, Any]:
+def _signed_core_manifest(platform: str, release: dict[str, Any]) -> dict[str, Any]:
     info = {
         "schema": 1,
         "platform": platform,
@@ -552,26 +732,67 @@ def write_core_manifest(platform: str, release: dict[str, Any]) -> dict[str, Any
     sig = sign_bytes(unsigned_bytes)
     signed = dict(info)
     signed["signature"] = sig
-    d = _core_public_dir(platform)
-    d.mkdir(parents=True, exist_ok=True)
-    payload = json.dumps(signed, ensure_ascii=False, sort_keys=True, indent=2).encode("utf-8")
-    (d / f"openflash-core-{platform}.json").write_bytes(payload)
-    (d / f"openflash-core-{platform}.sig").write_text(sig, encoding="utf-8")
-    state_set(f"core_current_{platform}", release["version"])
     return signed
+
+
+@contextmanager
+def _core_files(platform: str, signed: dict, package: bytes | None = None):
+    """Prepare the immutable package, then replace the two small public manifests."""
+    dest = _core_public_dir(platform)
+    dest.mkdir(parents=True, exist_ok=True)
+    files = {}
+    if package is not None:
+        files[signed["core"]["filename"]] = package
+    files[f"openflash-core-{platform}.sig"] = signed["signature"].encode("ascii")
+    files[f"openflash-core-{platform}.json"] = json.dumps(
+        signed, ensure_ascii=False, sort_keys=True, indent=2).encode("utf-8")
+    replaced = []
+    with tempfile.TemporaryDirectory(dir=DATA_ROOT / "tmp") as stage:
+        work = Path(stage)
+        try:
+            for name, data in files.items():
+                (work / name).write_bytes(data)
+            for name in files:
+                path = dest / name
+                backup = None
+                if path.exists():
+                    if not name.endswith((".sig", ".json")):
+                        raise ValueError("同名安装包已存在，请使用新文件名")
+                    backup = work / ("old-" + name)
+                    shutil.copyfile(path, backup)
+                os.replace(work / name, path)
+                replaced.append((path, backup))
+            yield
+        except BaseException:
+            for path, backup in reversed(replaced):
+                if backup is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    os.replace(backup, path)
+            raise
+
+
+def _activate_core(con, platform: str, release: dict, signed: dict, data: bytes | None = None):
+    con.execute("INSERT OR REPLACE INTO state(key,value) VALUES(?,?)",
+                (f"core_current_{platform}", release["version"]))
+    with _core_files(platform, signed, data):
+        con.commit()
 
 
 def publish_core(platform: str, version: str, actor: str, role: str) -> dict[str, Any]:
     if platform not in CORE_PLATFORMS:
         raise ValueError("bad platform")
     with db() as con:
+        con.execute("BEGIN IMMEDIATE")
         row = con.execute("SELECT * FROM core_releases WHERE platform=? AND version=?", (platform, version)).fetchone()
-    if not row:
-        raise ValueError("core release not found")
-    release = dict(row)
-    if not (_core_public_dir(platform) / release["filename"]).is_file():
-        raise ValueError("core file missing")
-    manifest = write_core_manifest(platform, release)
+        if not row:
+            raise ValueError("core release not found")
+        release = dict(row)
+        path = _core_public_dir(platform) / release["filename"]
+        if not path.is_file() or path.is_symlink() or sha256_file(path) != release["sha256"]:
+            raise ValueError("core file missing or changed")
+        manifest = _signed_core_manifest(platform, release)
+        _activate_core(con, platform, release, manifest)
     audit(actor, role, "core.publish", f"{platform}:{version}")
     return manifest
 
@@ -580,33 +801,29 @@ def store_core_release(platform: str, version: str, data: bytes, filename: str, 
                        notes: str = "", actor: str = "", role: str = "admin") -> dict[str, Any]:
     if platform not in CORE_PLATFORMS:
         raise ValueError("bad platform")
-    filename = os.path.basename(filename or "")
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{2,120}", filename):
+    suffix = ".exe" if platform == "windows" else ".apk"
+    if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{2,120}", filename or "")
+            or not filename.lower().endswith(suffix)):
         raise ValueError("bad filename")
     version = (version or "").strip()
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]{1,40}", version):
         raise ValueError("bad version")
-    if not data:
-        raise ValueError("empty file")
-    d = _core_public_dir(platform)
-    d.mkdir(parents=True, exist_ok=True)
-    dest = d / filename
-    tmp = d / (filename + ".tmp")
-    tmp.write_bytes(data)
-    os.replace(tmp, dest)
+    if not data or len(data) > 256 * 1024 * 1024:
+        raise ValueError("invalid file size")
     sha = sha256_bytes(data)
-    published = now_iso()
     with db() as con:
-        con.execute(
+        con.execute("BEGIN IMMEDIATE")
+        if con.execute("SELECT 1 FROM core_releases WHERE platform=? AND (version=? OR filename=? COLLATE NOCASE)",
+                       (platform, version, filename)).fetchone() or (_core_public_dir(platform) / filename).exists():
+            raise ValueError("核心版本或文件名已存在，请使用新版本号及新文件名")
+        cur = con.execute(
             """INSERT INTO core_releases(platform,version,version_code,filename,sha256,size,notes,published_at,created_by)
-               VALUES(?,?,?,?,?,?,?,?,?)
-               ON CONFLICT(platform,version) DO UPDATE SET version_code=excluded.version_code,filename=excluded.filename,
-                 sha256=excluded.sha256,size=excluded.size,notes=excluded.notes,published_at=excluded.published_at,created_by=excluded.created_by""",
-            (platform, version, int(version_code or 0), filename, sha, len(data), notes or "", published, actor or ""),
+               VALUES(?,?,?,?,?,?,?,?,?)""",
+            (platform, version, int(version_code or 0), filename, sha, len(data), notes or "", now_iso(), actor or ""),
         )
-    with db() as con:
-        row = dict(con.execute("SELECT * FROM core_releases WHERE platform=? AND version=?", (platform, version)).fetchone())
-    manifest = write_core_manifest(platform, row)
+        row = dict(con.execute("SELECT * FROM core_releases WHERE id=?", (cur.lastrowid,)).fetchone())
+        manifest = _signed_core_manifest(platform, row)
+        _activate_core(con, platform, row, manifest, data)
     audit(actor, role, "core.upload", f"{platform}:{version} ({filename}, {len(data)} B)")
     return {"release": row, "manifest": manifest}
 
@@ -768,7 +985,9 @@ def create_updater(payload: dict[str, Any], actor: str) -> dict[str, Any]:
     display = str(payload.get("display_name") or "").strip()
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{2,32}", username):
         raise ValueError("用户名需为 3-32 位字母/数字/._-")
-    if len(password) < 8:
+    if username == admin_credentials()[0]:
+        raise ValueError("管理员用户名不可重复使用")
+    if not isinstance(payload.get("password"), str) or len(password) < 8:
         raise ValueError("密码至少 8 位")
     with db() as con:
         try:
@@ -790,17 +1009,21 @@ def update_updater(uid: int, payload: dict[str, Any], actor: str) -> dict[str, A
         raise ValueError("账号不存在")
     sets, args = [], []
     if "password" in payload and payload["password"]:
-        if len(str(payload["password"])) < 8:
+        if not isinstance(payload["password"], str) or len(payload["password"]) < 8:
             raise ValueError("密码至少 8 位")
         sets.append("password_hash=?"); args.append(hash_password(str(payload["password"])))
     if "display_name" in payload:
         sets.append("display_name=?"); args.append(str(payload["display_name"] or "").strip())
     if "disabled" in payload:
+        if type(payload["disabled"]) not in (bool, int) or payload["disabled"] not in (0, 1):
+            raise ValueError("禁用状态必须为布尔值")
         sets.append("disabled=?"); args.append(1 if payload["disabled"] else 0)
     if sets:
         args.append(uid)
         with db() as con:
             con.execute(f"UPDATE users SET {', '.join(sets)} WHERE id=?", args)
+            if payload.get("disabled") or payload.get("password"):
+                con.execute("DELETE FROM admin_sessions WHERE user_id=?", (uid,))
     audit(actor, "admin", "user.update", f"#{uid} {row['username']}")
     return {"id": uid, "username": row["username"]}
 
@@ -811,6 +1034,7 @@ def delete_updater(uid: int, actor: str) -> None:
         if not row:
             raise ValueError("账号不存在")
         con.execute("DELETE FROM users WHERE id=?", (uid,))
+        con.execute("DELETE FROM admin_sessions WHERE user_id=?", (uid,))
     audit(actor, "admin", "user.delete", f"#{uid} {row['username']}")
 
 

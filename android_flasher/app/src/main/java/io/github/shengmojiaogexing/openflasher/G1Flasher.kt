@@ -17,6 +17,7 @@ class G1Flasher(
         const val DFU_ABORT = 0x06
 
         const val STATE_DFU_IDLE = 2
+        const val STATE_DFU_DNLOAD_SYNC = 3
         const val STATE_DFU_DNBUSY = 4
         const val STATE_DFU_DNLOAD_IDLE = 5
         const val STATE_DFU_ERROR = 10
@@ -75,8 +76,10 @@ class G1Flasher(
         return v
     }
 
-    private fun dnload(data: ByteArray, timeoutMs: Int = 5000): Int =
-        tx.controlOut(0x21, DFU_DNLOAD, nextTx(), iface, data, timeoutMs)
+    private fun dnload(data: ByteArray, timeoutMs: Int = 5000) {
+        val sent = tx.controlOut(0x21, DFU_DNLOAD, nextTx(), iface, data, timeoutMs)
+        if (sent != data.size) throw G1ProtocolError("DFU 写入长度异常 $sent / ${data.size} 字节")
+    }
 
     private fun upload(length: Int, timeoutMs: Int = 5000): ByteArray =
         tx.controlIn(0xA1, DFU_UPLOAD, nextTx(), iface, length, timeoutMs)
@@ -114,57 +117,58 @@ class G1Flasher(
         }
     }
 
+    // bStatus=0 may still mean SYNC or BUSY. Wait before issuing any new command.
+    private fun waitDnloadDone(action: String, erasing: Boolean = false) {
+        val deadline = System.nanoTime() + (if (erasing) 20_000L else 15_000L) * 1_000_000L
+        var retries = 0
+        fun remainingMs(): Long {
+            val remaining = (deadline - System.nanoTime()) / 1_000_000L
+            if (remaining <= 0) throw G1ProtocolError("G1 $action 等待就绪超时")
+            return remaining
+        }
+        while (true) {
+            val st = try {
+                getStatus(minOf(5_000L, remainingMs()).toInt())
+            } catch (e: TransportError) {
+                if (!erasing || ++retries > 10) throw G1ProtocolError("G1 $action 轮询失败", e)
+                Thread.sleep(minOf(100L, remainingMs()))
+                continue
+            }
+            if (st.status == 0 && (st.state == STATE_DFU_IDLE || st.state == STATE_DFU_DNLOAD_IDLE)) return
+            // Some XMEGA devices return status 9 while a full erase is pending.
+            if ((st.state == STATE_DFU_DNBUSY || st.state == STATE_DFU_DNLOAD_SYNC) &&
+                (st.status == 0 || (erasing && st.status == 9))) {
+                val delay = maxOf(if (erasing) 100L else 5L, st.pollMs.toLong())
+                Thread.sleep(minOf(delay, remainingMs()))
+                continue
+            }
+            if (st.state == STATE_DFU_ERROR) clrStatus()
+            throw G1ProtocolError("G1 $action 失败 (status=${st.status}, state=${st.state})")
+        }
+    }
+
     private fun selectMemoryUnit(unit: Int = 0) {
         dnload(buildSelectMemoryUnit(unit))
-        val st = getStatus()
-        if (st.status != 0) {
-            if (st.state == STATE_DFU_ERROR) clrStatus()
-            throw G1ProtocolError("选择 Flash 存储单元失败 (status=${st.status}, state=${st.state})")
-        }
+        waitDnloadDone("选择 Flash 存储单元")
     }
 
     private fun selectPage(page: Int) {
         dnload(buildSelectPage(page))
-        val st = getStatus()
-        if (st.status != 0) {
-            if (st.state == STATE_DFU_ERROR) clrStatus()
-            throw G1ProtocolError("切换 64KB 页 $page 失败 (status=${st.status}, state=${st.state})")
-        }
+        waitDnloadDone("切换 64KB 页 $page")
     }
 
-    private fun eraseChip(cancelCheck: (() -> Boolean)? = null) {
-        dnload(buildEraseChip(), timeoutMs = 5000)
-        val deadline = System.currentTimeMillis() + 20_000L
-        var errRetries = 0
-        while (true) {
-            if (cancelCheck?.invoke() == true) throw G1ProtocolError("用户中止了 G1 擦除")
-            val st = try {
-                getStatus(5000)
-            } catch (e: TransportError) {
-                errRetries++
-                if (errRetries > 10 || System.currentTimeMillis() > deadline) {
-                    throw G1ProtocolError("G1 全片擦除轮询超时", e)
-                }
-                Thread.sleep(100)
-                continue
-            }
-            if (st.status == 0 && (st.state == STATE_DFU_IDLE || st.state == STATE_DFU_DNLOAD_IDLE)) return
-            if ((st.status == 9 && st.state == STATE_DFU_DNBUSY) || st.state == STATE_DFU_DNBUSY) {
-                if (System.currentTimeMillis() > deadline) throw G1ProtocolError("G1 全片擦除超时 (>20s)")
-                Thread.sleep(maxOf(100L, st.pollMs.toLong()))
-                continue
-            }
-            if (st.state == STATE_DFU_ERROR) clrStatus()
-            throw G1ProtocolError("G1 全片擦除失败 (status=${st.status}, state=${st.state})")
-        }
+    private fun eraseChip(cancelCheck: (() -> Boolean)?) {
+        if (cancelCheck?.invoke() == true) throw G1ProtocolError("已在擦除前取消")
+        dnload(buildEraseChip(), 5000)
+        waitDnloadDone("全片擦除", erasing = true)
     }
 
     private fun startApp() {
+        dnload(buildStartApp(), 2000)
         try {
-            dnload(buildStartApp(), 2000)
             dnload(ByteArray(0), 2000)
         } catch (_: TransportError) {
-            // 复位断开属正常现象
+            // Only the final reset transfer can legitimately disconnect.
         }
     }
 
@@ -201,11 +205,7 @@ class G1Flasher(
             val chunkLen = minOf(MAX_BLOCK_SIZE, total - offset, pageRem)
             val chunk = payload.copyOfRange(offset, offset + chunkLen)
             dnload(buildXmegaFlashPacket(addr16, chunk), 5000)
-            val st = getStatus(5000)
-            if (st.status != 0) {
-                if (st.state == STATE_DFU_ERROR) clrStatus()
-                throw G1ProtocolError("G1 写入地址 0x${absAddr.toString(16)} 失败 (status=${st.status}, state=${st.state})")
-            }
+            waitDnloadDone("写入地址 0x${absAddr.toString(16)}")
             offset += chunkLen
             progressCb?.invoke("write", offset, total, "正在写入 G1 Flash ($offset/$total 字节)")
         }

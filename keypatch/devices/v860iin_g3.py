@@ -38,7 +38,7 @@ if _KEYPATCH_DIR not in sys.path:
     sys.path.insert(0, _KEYPATCH_DIR)
 
 import antireplay  # noqa: E402
-from families import cm0_flash, hss_g3, legacy_direct, shoot_g3  # noqa: E402
+from families import cm0_flash, hss_g3, legacy_direct, shoot_g3, v860ii_ttl  # noqa: E402
 
 DEVICE = {
     "id": "v860iin_g3",
@@ -47,6 +47,8 @@ DEVICE = {
     "model": "V860II-N (G3)",
     "firmware_version": "V9.1.2",
     "image": "devices/v860iin_g3/firmware/V860N2_V2.0.bin",
+    "stock_version": "V2.0",
+    "danger_warning": "只适用于 V860II-N 的 G3 主板和 V2.0 原厂 .bin。使用 V1.9 .fri 的 G1 主板请选 V860IIN。请按 USB 识别结果核对主板。",
     "base": 0x08003000,
     "sha256": "a77016486670a3c49361c131dae2826c17406404445de2f3e0d009da9ea6ede7",
     "out_name": "V860N2_V2.0_key{key:04X}.bin",
@@ -58,6 +60,7 @@ DEVICE = {
         "100% 保留原版 LIGHT 背光、无线 ID (01..99) 及全部 9 项原版 C.Fn；"
         "默认开启 Master TX + Slave RX 双端三层抗重放（滚动码 + 32-bit MAC + 硬件白化 + 8B 前导 + 密钥频偏 + 封堵 0x1A/PKTLEN=1 盲闪）；"
         "C.Fn 顶栏版本更新为 V9.1.2，恢复出厂自动清零 KEY。"
+        "离机 TTL 试闪与主闪分开处理，精细测光不会重复应用原厂补偿。"
     ),
     "usage": {
         "on": "进入 C.Fn 菜单翻至第 3 页第 2 行独立 KEY 项：设为 ON（私有密钥）或 AR（双端三层抗重放）",
@@ -307,6 +310,8 @@ def _build_options_patches(orig_data: bytes, opts: dict) -> list[tuple[int, byte
     patches.extend(legacy_direct.receiver_patches("v860iin_g3"))
     patches.extend(legacy_direct.g3_master_patches(orig_data))
     patches.extend(hss_g3.patches(orig_data, opts.get("unlock_1024", True)))
+    patches.extend(v860ii_ttl.g3_patches(orig_data))
+    patches.extend(v860ii_ttl.g3_scales(orig_data))
     patches.extend(shoot_g3.patches())
     if ar_on:
         patches.extend([
@@ -481,7 +486,9 @@ def _verify_options(patched: bytes, orig_data: bytes | None, opts: dict) -> list
             f"Unicorn Master TX 1B 预装守卫：KEY=2 跳过 1B 0xD5 (calls={c_ar})，KEY=1 保留原版 (calls={c_on})",
         ))
 
+    from families import v860ii_check
     res.append(legacy_direct.verify_receiver("v860iin_g3", 0x08003000, patched))
+    res.append(v860ii_check.verify(v860ii_check.G3(patched)))
     res.append(legacy_direct.verify_master("v860iin_g3", patched))
     res.extend(hss_g3.verify(patched, opts.get("unlock_1024", True)))
     res.append(shoot_g3.verify(patched, h))

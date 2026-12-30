@@ -37,7 +37,7 @@ RECEIVERS = {
     "xrs": Receiver(0x08008E8C, 0x08009328, 0x08009348, "c14dbd4c",
                     0x0800D8BE, 0x0800D82A, 0xBA, 0x8F, 0xA0, 0xA1),
     "v860iin_g3": Receiver(0x0800E6AC, 0x0800F35C, 0x0800F36E, "bd4fb039",
-                           0x0800691E, 0x08006864, 0x434, 0x456, 0x4A0, 0x10BF),
+                           0x0800691E, 0x08006864, 0x434, 0x456, 0x4A0, 0xFD),
 }
 
 DELAY32 = bytes.fromhex("401e80b2" + "00bf" * 11 + "0028f0d17047")
@@ -88,16 +88,35 @@ def _rx_adapter(device, rx):
     }[device]
     a = _T1Asm(rx.duplicate)
     a.raw(t16_b(a.pc(), rx.keep))
-    base = {"x1rc": 0x132, "xr": 0xA8, "xrs": 0x8A}.get(device, min(rx.profile, rx.saved))
+    base = {"x1rc": 0x132, "xr": 0xA8, "xrs": 0x8A,
+            "v860iin_g3": rx.profile}.get(device, min(rx.profile, rx.saved))
     a.ldr_lit(ptr, 0x20000000 + base)
     backup, off = ptr, rx.saved - base
     if device == "v860iin_g3":
         backup, off = 6, 0
         a.ldr_lit(backup, 0x20000000 + rx.saved)
+        # The SHT loader clears the other three bytes of its aligned
+        # RAM word. FD = saved profile, FE = source nibble + directed bit.
+        a.cmp_imm(key, 0xE0)
+        a.bcc("bne", "profile")
+        a.movs(tmp, 0xF0)
+        a.ands(tmp, 2)
+        a.strb_imm(tmp, backup, 1)
+        a.label("profile")
     a.cmp_imm(key, 0xC0 - adj)
+    if device == "v860iin_g3":
+        a.bcc("bne", "native_meter")
+        a.cmp_imm(2, 1)
     a.bcc("beq", "clear")
+    if device == "v860iin_g3":
+        a.b("invalidate")
+        a.label("native_meter")
     a.cmp_imm(key, 0xB9 - adj)
     a.bcc("bne", "check")
+    if device == "v860iin_g3":
+        a.label("invalidate")
+        a.movs(tmp, 0)
+        a.strb_imm(tmp, backup, 1)
     a.ldrb_imm(tmp, backup, off)
     a.cmp_imm(tmp, 0)
     a.bcc("beq", "done")
@@ -128,6 +147,10 @@ def _rx_adapter(device, rx):
     a.label("keep")
     a.movs(one, 1)
     a.strb_imm(one, ptr, rx.profile - base)
+    if device == "v860iin_g3":
+        a.ldrb_imm(tmp, backup, 1)
+        a.orrs(tmp, one)
+        a.strb_imm(tmp, backup, 1)
     a.movs(key, 0xB9 - adj)
     a.label("done")
     if device == "x1rc":

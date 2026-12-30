@@ -17,7 +17,8 @@ from typing import Any
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STUDIO_DIR = os.path.dirname(HERE)
-REPO_ROOT = os.path.dirname(STUDIO_DIR)
+# PyInstaller stores "sim" at <bundle>/sim, while source lives at <repo>/studio/sim.
+REPO_ROOT = getattr(sys, "_MEIPASS", None) or os.path.dirname(STUDIO_DIR)
 KEYPATCH_DIR = os.path.join(REPO_ROOT, "keypatch")
 
 if KEYPATCH_DIR not in sys.path:
@@ -234,11 +235,11 @@ _BT_FLASH_PREFIXES: tuple[str, ...] = (
     "it30pro",
     "it32",
     "luxmaster",
-    "v1midn",
+    "v1mid",
     "v1pro",
 )
 _BT_TRIGGER_PREFIXES: tuple[str, ...] = ("x3", "xpro2", "x2t")
-_TOUCH_PREFIXES: tuple[str, ...] = ("x3", "v100", "v480", "it30pro", "it32")
+_TOUCH_PREFIXES: tuple[str, ...] = ("x3", "v100", "v480", "v1mid", "it30pro", "it32")
 
 
 def infer_capabilities(device_id: str, kind: str = "flash") -> dict[str, bool]:
@@ -490,7 +491,7 @@ class FirmwareStore:
     def __init__(self, max_cache: int = 64):
         self._lock = threading.RLock()
         self._max_cache = max(8, int(max_cache))
-        self._orig_cache: dict[str, bytes] = {}
+        self._orig_cache: dict[str, tuple[tuple, bytes]] = {}
         self._patched_cache: OrderedDict[tuple, tuple[bytes, dict]] = OrderedDict()
 
     def device_ids(self) -> list[str]:
@@ -604,18 +605,28 @@ class FirmwareStore:
         rel = info.get("image") or ""
         if not rel:
             return None
-        return rel if os.path.isabs(rel) else os.path.normpath(os.path.join(REPO_ROOT, rel))
+        root = getattr(kp_devices, "ROOT", None) or os.environ.get("GODOX_DATA_DIR") or REPO_ROOT
+        return rel if os.path.isabs(rel) else os.path.normpath(os.path.join(root, rel))
 
     def get_original(self, device_id: str) -> bytes | None:
         with self._lock:
-            if device_id in self._orig_cache:
-                return self._orig_cache[device_id]
             path = self.resolve_image_path(device_id)
             if not path or not os.path.isfile(path):
                 return None
             with open(path, "rb") as fh:
+                st = os.fstat(fh.fileno())
+                stamp = (path, st.st_ino, st.st_size, st.st_mtime_ns)
+                cached = self._orig_cache.get(device_id)
+                if cached and stamp == cached[0]:
+                    return cached[1]
                 data = fh.read()
-            self._orig_cache[device_id] = data
+            info = self.get_module(device_id).DEVICE
+            if info.get("sha256") and hashlib.sha256(data).hexdigest() not in (
+                info["sha256"].lower(), info.get("alternate_sha256"),
+            ):
+                self._orig_cache.pop(device_id, None)
+                return None
+            self._orig_cache[device_id] = (stamp, data)
             return data
 
     def get_image(
@@ -632,7 +643,7 @@ class FirmwareStore:
             return None, {
                 "available": False,
                 "firmware_mode": mode,
-                "reason": "原厂固件未就位",
+                "reason": "原厂固件未就位或校验失败",
             }
         if mode == "original":
             return orig, {
@@ -645,7 +656,7 @@ class FirmwareStore:
             }
 
         k_int = kp_common.validate_key(int(key))
-        cache_key = (device_id, k_int, _freeze_options(options))
+        cache_key = (device_id, hashlib.sha256(orig).digest(), k_int, _freeze_options(options))
         with self._lock:
             cached = self._patched_cache.get(cache_key)
             if cached is not None:

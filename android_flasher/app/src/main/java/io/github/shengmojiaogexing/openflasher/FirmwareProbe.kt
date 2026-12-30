@@ -115,6 +115,8 @@ object FirmwareProbe {
     }
 
     fun packG3V2Container(payload: ByteArray, name: String): ByteArray {
+        require(payload.isNotEmpty()) { "容器载荷为空" }
+        require(name.isNotBlank() && name.none { it.isISOControl() }) { "容器文件名无效" }
         val nameBytes = name.toByteArray(Charsets.UTF_8)
         require(nameBytes.size in 1..0xFFFF) { "容器文件名长度非法: ${nameBytes.size}" }
         val md5 = md5Bytes(payload)
@@ -138,14 +140,32 @@ object FirmwareProbe {
         return true
     }
 
-    private fun checkArmCortexMVectors(payload: ByteArray): Triple<Boolean, Long?, Long?> {
-        if (payload.size < 16) return Triple(false, null, null)
-        val bb = ByteBuffer.wrap(payload, 0, 8).order(ByteOrder.LITTLE_ENDIAN)
+    // Same SP, Thumb entry and image bounds checks as the desktop preflight.
+    private fun armApplicationBase(payload: ByteArray): Long? {
+        if (payload.size < 16) return null
+        val bb = ByteBuffer.wrap(payload).order(ByteOrder.LITTLE_ENDIAN)
         val sp = bb.int.toLong() and 0xFFFFFFFFL
         val reset = bb.int.toLong() and 0xFFFFFFFFL
+        if (sp == 0x20270000L) {
+            val base = 0x08020000L
+            val limit = minOf(base + payload.size, 0x08040000L)
+            val vectors = listOf(reset, bb.int.toLong() and 0xFFFFFFFFL, bb.int.toLong() and 0xFFFFFFFFL)
+            return if (vectors.all { it in 0x08030000L until limit && (it and 1L) == 1L }) base else null
+        }
         val spOk = ((sp in 0x20000000L..0x20200000L) || (sp in 0x10000000L..0x10040000L)) && (sp and 3L) == 0L
         val resetOk = (reset in 0x08000000L..0x08400000L) && (reset and 1L) == 1L
-        return Triple(spOk && resetOk, sp, reset)
+        return if (spOk && resetOk) (reset and 0xFFFFFC00L) else null
+    }
+
+    private fun g3ImageErrors(payload: ByteArray, vectorOk: Boolean): List<String> {
+        if (payload.size < 1024) return listOf("G3 固件体积过小，请核对文件是否完整")
+        if (vectorOk) return emptyList()
+        if (payload.all { it == payload[0] }) return listOf("G3 固件内容为单一填充值")
+        if (ByteBuffer.wrap(payload).order(ByteOrder.LITTLE_ENDIAN).int == 0x20270000)
+            return listOf("X3 Pro 向量表或入口地址异常，请检查镜像是否完整")
+        if (payload.all { it.toInt() in 32..126 || it.toInt() in 9..10 || it.toInt() == 13 })
+            return listOf("所选文件为文本，不能作为 G3 固件刷写")
+        return emptyList()
     }
 
     private fun guessModelFromFilename(filename: String): String {
@@ -155,31 +175,62 @@ object FirmwareProbe {
         return cleaned.ifEmpty { stem }
     }
 
-    private fun extractFromZip(raw: ByteArray, zipName: String): Triple<ByteArray, String, String> {
-        var bestName = ""
-        var bestMember = ""
-        var bestBytes: ByteArray? = null
+    private const val MAX_FIRMWARE = 16 * 1024 * 1024
+    private const val MAX_ARCHIVE = 64 * 1024 * 1024
+
+    fun readFirmwareInput(input: java.io.InputStream, limit: Int = MAX_FIRMWARE): ByteArray {
+        val data = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(16384)
+        while (true) {
+            val n = input.read(buffer)
+            if (n < 0) break
+            require(n <= limit - data.size()) { "文件超过允许的大小" }
+            data.write(buffer, 0, n)
+        }
+        return data.toByteArray()
+    }
+
+    /** Manual flashing requires a single file. Stock imports can select by registered digest. */
+    fun extractFromZip(
+        raw: ByteArray,
+        zipName: String,
+        acceptsSha: ((String) -> Boolean)? = null
+    ): Triple<ByteArray, String, String> {
+        var selected: Triple<ByteArray, String, String>? = null
+        var remaining = MAX_ARCHIVE
+        var count = 0
+        val scratch = ByteArray(16384)
         ZipInputStream(ByteArrayInputStream(raw)).use { zis ->
             while (true) {
                 val entry = zis.nextEntry ?: break
-                val name = entry.name
-                if (!entry.isDirectory && !name.contains("__MACOSX")) {
-                    val leaf = name.substringAfterLast('/').substringAfterLast('\\')
-                    val low = leaf.lowercase(Locale.US)
-                    if (!leaf.startsWith("._") && (low.endsWith(".fri") || low.endsWith(".dfu") || low.endsWith(".bin"))) {
-                        val bytes = zis.readBytes()
-                        if (bestBytes == null || bytes.size > bestBytes!!.size) {
-                            bestBytes = bytes
-                            bestName = leaf
-                            bestMember = name
+                require(++count <= 1024) { "压缩包内文件过多" }
+                val name = entry.name.replace('\\', '/')
+                val leaf = name.substringAfterLast('/')
+                val isImage = !entry.isDirectory && "__MACOSX" !in name.split('/') &&
+                    !leaf.startsWith("._") && leaf.substringAfterLast('.', "").lowercase(Locale.US) in
+                    setOf("bin", "dfu", "fri")
+                if (isImage) {
+                    val bytes = readFirmwareInput(zis, minOf(remaining, MAX_FIRMWARE))
+                    remaining -= bytes.size
+                    if (acceptsSha == null || acceptsSha(sha256Hex(bytes))) {
+                        if (selected != null && (acceptsSha == null || !selected!!.first.contentEquals(bytes))) {
+                            throw IllegalArgumentException("压缩包包含多份固件，请解压后按机型、卡口和硬件版本选择单个文件")
                         }
+                        selected = Triple(bytes, leaf, entry.name)
+                    }
+                } else {
+                    // closeEntry() inflates skipped members too, so charge those bytes to the same budget.
+                    while (true) {
+                        val n = zis.read(scratch)
+                        if (n < 0) break
+                        remaining -= n
+                        require(remaining >= 0) { "压缩包解压后过大" }
                     }
                 }
                 zis.closeEntry()
             }
         }
-        val found = bestBytes ?: throw IllegalArgumentException("压缩包 $zipName 中未找到 .fri / .dfu / .bin 固件文件")
-        return Triple(found, bestName, bestMember)
+        return selected ?: throw IllegalArgumentException("压缩包 $zipName 中未找到与要求匹配的固件文件")
     }
 
     private fun isDfuSeHeader(raw: ByteArray): Boolean =
@@ -422,9 +473,10 @@ object FirmwareProbe {
         var fromZip = false
         var zipMember = ""
 
-        if (raw.size >= 4 && raw[0] == 'P'.code.toByte() && raw[1] == 'K'.code.toByte() &&
-            raw[2] == 0x03.toByte() && raw[3] == 0x04.toByte()
-        ) {
+        require(raw.size <= MAX_ARCHIVE) { "固件文件超过 64 MiB 上限" }
+        if (fname.endsWith(".zip", ignoreCase = true) ||
+            (raw.size >= 4 && raw[0] == 'P'.code.toByte() && raw[1] == 'K'.code.toByte() &&
+                raw[2] == 0x03.toByte() && raw[3] == 0x04.toByte())) {
             val (zBytes, zName, zMem) = extractFromZip(raw, fname)
             raw = zBytes
             fname = zName
@@ -432,6 +484,7 @@ object FirmwareProbe {
             fromZip = true
         }
 
+        require(raw.size <= MAX_FIRMWARE) { "解包后固件超过 16 MiB 上限" }
         val low = fname.lowercase(Locale.US)
 
         // 1. G2 ST DfuSe (.dfu)
@@ -496,7 +549,13 @@ object FirmwareProbe {
                 )
             }
             val cName = String(raw, payloadLen + 16, nameLen, Charsets.UTF_8)
-            val (vecOk, _, reset) = checkArmCortexMVectors(payload)
+            val base = armApplicationBase(payload)
+            val vecOk = base != null
+            val errors = g3ImageErrors(payload, vecOk).toMutableList()
+            if (cName.isBlank() || cName.any { it.isISOControl() } ||
+                !cName.toByteArray(Charsets.UTF_8).contentEquals(raw.copyOfRange(payloadLen + 16, raw.size - 10))) {
+                errors.add("容器文件名无效")
+            }
             val warnings = mutableListOf<String>()
             if (!vecOk) warnings.add("容器载荷前 8 字节不符合常见 ARM Cortex-M 向量表，请确认固件来源")
             return FirmwareInfo(
@@ -507,13 +566,13 @@ object FirmwareProbe {
                 payloadSize = payload.size,
                 sha256 = sha,
                 md5 = storedMd5.toHexLower(),
-                valid = true,
+                valid = errors.isEmpty(), errors = errors,
                 warnings = warnings,
                 modelHint = guessModelFromFilename(cName),
                 expectedVid = 0x0483,
                 expectedPid = 0x572B,
                 targetMcu = "STM32 / AT32 (G3 V2.0 HID)",
-                baseAddr = if (vecOk && reset != null) (reset and 0xFFFFFC00L) else null,
+                baseAddr = base,
                 g3IsV2Container = true,
                 g3ContainerName = cName,
                 armVectorOk = vecOk,
@@ -525,14 +584,10 @@ object FirmwareProbe {
         }
 
         // 4. G3 Legacy 裸 .bin
-        val (vecOk, _, reset) = checkArmCortexMVectors(raw)
-        val warnings = mutableListOf<String>()
-        val errors = mutableListOf<String>()
-        if (raw.size < 1024) {
-            errors.add("固件体积过小 (${raw.size}B)，不是有效的 MCU 固件镜像")
-        } else if (!vecOk) {
-            warnings.add("文件头不符合标准 ARM Cortex-M 向量表，若目标为带自定义头或非 ARM 机型请谨慎核对")
-        }
+        val base = armApplicationBase(raw)
+        val vecOk = base != null
+        val errors = g3ImageErrors(raw, vecOk)
+        val warnings = if (errors.isEmpty() && !vecOk) listOf("文件头不符合标准 ARM Cortex-M 向量表，请谨慎核对") else emptyList()
         return FirmwareInfo(
             protocol = "G3",
             formatId = "G3_RAW_BIN",
@@ -548,7 +603,7 @@ object FirmwareProbe {
             expectedVid = 0x0483,
             expectedPid = 0x572B,
             targetMcu = "STM32 / AT32 (G3 HID)",
-            baseAddr = if (vecOk && reset != null) (reset and 0xFFFFFC00L) else null,
+            baseAddr = base,
             g3IsV2Container = false,
             armVectorOk = vecOk,
             fromZip = fromZip,

@@ -1,11 +1,13 @@
-# OpenFlash 全能工作站（Android · v4.4.0）
+# OpenFlash 全能工作站（Android 一体版 4.4.1 源码）
 
-纯原生 Kotlin Android 旗舰一体化应用（无 WebView / H5 依赖），完整整合 **125 款神牛设备定制固件生成 + G1/G2/G3 USB-C OTG 防变砖直刷 + 手机引闪拍摄悬浮窗 + 五品牌 BLE 常亮灯协同 + 16 步灯光编程 + AI 修图**：
+应用提供固件定制、G1/G2/G3 USB-C OTG 刷写、手机引闪、常亮灯协同、时间轴编程和 AI 修图。
 
-- **全系 125 款神牛设备手机端离线固件生成 + USB-C OTG 一键直刷（`FlashStudioActivity`）**：
-  - 内置全系 125 款开源补丁蓝图（零原厂版权字节），自动从神牛官网拉取对应原厂固件并 SHA-256 校验本地缓存（也支持手动导入本地原厂固件）；
+**软件授权**　进入固件工坊时联网验证。生成、导出和开始刷写前会再次检查。暂停新授权期间已验证的设备可以继续使用，更换授权码后需要重新输入。联网失败时保留原有凭据，恢复网络后点「重新检查」。软件授权码与灯内的 KEY、AR 设置用途不同。详见[更新中心](../docs/UPDATE_CENTER.md#固件工坊的授权码)。
+
+- **127 款设备的本地固件生成和 USB-C OTG 刷写（`FlashStudioActivity`）**
+  - 内置 81 款闪光灯与 46 款引闪器及接收器的生成规则。原厂文件可从对应官方来源下载或手动导入，通过 SHA-256 校验后缓存。V860II-N G1 与 G3 的文件不能混用。
   - 支持 16-bit 私有密钥（冲突校验 / 随机生成 / 口令派生）、128-bit AR 独立加密密钥（SPECK-64/128 滚动码 + CC2500 频偏；可随机生成、输入强口令，或点 AR 栏 **「文件派生」** 选择包含短口令的 txt，按文件原始字节 SHA-256 前 128 位自动填入，与 Studio / CLI 同一规则）、多组密钥预设持久化；
-  - 毫秒级生成与 PC 端 `OpenFlashStudio.exe` 100% 逐字节一致的定制固件，支持直接导出保存或内存中一键直刷；
+  - 与桌面版使用同一套生成规则。可导出文件或在应用内检查后刷入。
   - 完整原生 USB-C OTG 刷机台，覆盖 **G1 (`.fri` Atmel XMEGA DFU)**、**G2 (`.dfu` STM32 ST DfuSe + Bootloader 保护)**、**G3 V2.0 & Legacy (`.bin`/`.zip` USB HID IAP + 实时 `0xA0->0xA1` 握手防降级与严格主干防碰撞)**。
 - **X3 / X2T / XProII 全系（共 22 款，Type-C USB OTG 直连引闪）** 与 **X3 Pro 全系 BLE 双向直连**。
 - **五品牌原生 BLE 常亮灯中控**：神牛 Godox BLE Mesh、智云 Zhiyun ZYBL、斯丹德 Sidande SIS / Nor_Photo、爱图仕 Amaran Telink BLE SIG Mesh、**影器 INKEE 金乌无连接 BLE 广播 (`0x004E`)**，支持 Group A–F 绑定、HYBRID 快门爆闪同步与 16 步时间轴编程。

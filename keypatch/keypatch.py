@@ -75,7 +75,7 @@ def _read_original(mod) -> bytes:
     data = common.read_file(path)
     want = mod.DEVICE.get("sha256")
     got = common.sha256_hex(data)
-    if want and got != want:
+    if want and got != common.stock_profile(mod.DEVICE, got)["sha256"]:
         raise common.PatchError("原版固件 sha256 不匹配，拒绝打补丁\n  期望 %s\n  实际 %s" % (want, got))
     return data
 
@@ -92,13 +92,18 @@ def _print_patch_log(log: list[dict]) -> None:
 def cmd_list(args) -> int:
     print("已实现补丁的设备：")
     any_dev = False
+    failed = False
     for d in devs.DEVICE_IDS:
         try:
             mod = devs.load(d)
         except Exception as e:  # noqa: BLE001
-            print("  %-6s  加载失败: %s" % (d, e)); continue
+            print("  %-6s  加载失败: %s" % (d, e))
+            failed = True
+            continue
         if mod is None:
-            print("  %-6s  (未实现)" % d); continue
+            print("  %-6s  注册模块加载失败" % d)
+            failed = True
+            continue
         any_dev = True
         info = mod.DEVICE
         path = _resolve(info["image"])
@@ -106,17 +111,17 @@ def cmd_list(args) -> int:
         sha_ok = ""
         if ok:
             got = common.sha256_hex(common.read_file(path))
-            sha_ok = " sha256 OK" if got == info.get("sha256") else " sha256 MISMATCH!"
+            sha_ok = " sha256 OK" if got == common.stock_profile(info, got).get("sha256") else " sha256 MISMATCH!"
         print("  %-6s  %-24s  %s%s" % (d, info.get("name", "?"), _rel(path), sha_ok))
     if not any_dev:
         print("  （无）")
-    return 0
+    return int(failed or not any_dev)
 
 
 def cmd_keygen(args) -> int:
     if args.passphrase:
         key = common.derive_key(args.passphrase)
-        print("口令         : %s" % args.passphrase)
+        print("（已按输入口令派生）")
     else:
         key = common.random_key()
         print("（随机生成，请自行保存）")
@@ -137,8 +142,9 @@ def _patch_one(device_id: str, key_text: str, out_dir: str,
     mod = _load(device_id)
     info = mod.DEVICE
     key = common.key_from_text(key_text)
-    norm_opts = common.normalize_options(info, options)
     src = _read_original(mod)
+    info = common.stock_profile(info, common.sha256_hex(src))
+    norm_opts = common.normalize_options(info, options)
     sec_norm = antireplay.normalize_ar_secret(ar_secret)
     sec_meta = antireplay.classify_ar_secret(sec_norm)
     with antireplay.ar_secret_context(sec_norm):

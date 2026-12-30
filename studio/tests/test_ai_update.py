@@ -365,7 +365,7 @@ class UpdateTests(unittest.TestCase):
         self.fails("wrong_stage", self.act, "flash", job)
 
     def test_transfer_exception_and_short_transfer_do_not_try_second(self):
-        for effect in (OSError("PRIVATE_TEST_VALUE"), {"dry_run": False, "bytes_written": 5}):
+        for effect in (OSError("PRIVATE_TEST_VALUE"), {"dry_run": False, "bytes_sent": 4096, "bytes_written": 5}):
             job = self.prepare()["job"]
             self.act("flash", job)
             with patch.object(engine, "flash_firmware", side_effect=[effect]) as flash:

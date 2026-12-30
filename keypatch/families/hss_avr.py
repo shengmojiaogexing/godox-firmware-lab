@@ -124,7 +124,7 @@ def _adjust(pc, ps):
     return a.link()
 
 
-def patches(spec):
+def patches(spec, *, padding=None):
     model = spec["id"]
     if model not in _DEVICES:
         return
@@ -175,6 +175,11 @@ def patches(spec):
             assert start == pc + len(code)
             code += body
         assert len(code) <= len(old)
+        if padding is not None and len(code) < len(old):
+            # Only advertise unused bytes past an unconditional transfer.
+            tail = int.from_bytes(code[-2:], "little")
+            if tail == 0x9508 or tail & 0xF000 == 0xC000:
+                padding[pc] = len(old) - len(code)
         yield (
             pc,
             old,

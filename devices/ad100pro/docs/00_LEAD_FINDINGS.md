@@ -67,7 +67,7 @@ reset → SystemInit → 0x080030C0 → init_array → main
 
 - **射频**：TI CC2500/CC1101 寄存器兼容芯片（TEST2/1/0=0x88/0x31/0x0B、PATABLE=0x3E 等），4 线软 SPI：CS=PC6、SCK=PB13、MOSI=PB12、MISO=PB14、GDO0=PA15→EXTI15→IRQ7。32 信道 2413.0–2464.5MHz，同步字=编码 ID `50024/(ID+1)`，包 4 字节，`0xD5` 命令帧 / `0xA9` 属性帧。详见 `docs/03_rf_protocol.md`。
 - **显示**：128x64 单色 OLED（SH1106/SSD1306 类），4 线串行 SCL=PB6、SI=PA10、A0=PB7、CS=PB9、RESET=PB8；**帧缓冲 RAM 0x200004CC（1024B，8 页×128 列）**；初始化命令表 0x0800C954；字库 9 字节/字形（宽度+8 字节位图），bank 从 0x0800Dxxx 起。刷新函数 0x0800A30C。
-- **按键**：电源键 PB0→EXTI0(IRQ5)、第二键 PA6→EXTI6(IRQ7)；矩阵扫描 3 行(PB3/4/5)×5 列(PC10/11/12/PC7/PD4)，扫描函数 0x08008D00，1ms 任务内 5 分频。
+- **按键**：电源键 PB0→EXTI0(IRQ5)、第二键 PA6→EXTI6(IRQ7)；矩阵扫描 3 行(PB3/4/5)×5 列(PC10/11/12/PC7/PD2)，扫描函数 0x08008D00，1ms 任务内 5 分频。
 - **时钟**：HSI48=48MHz 作 SYSCLK（CFGR.SW=3，PLL 不用），FLASH 1WS，SysTick 1ms(48000)，uwTick=RAM 0x20000104。
 - **定时器**：TIM1 100Hz、TIM2 1Hz、TIM3 PSC1/ARR639≈37.5kHz PWM、TIM14 5kHz；对应 IRQ13/15/19 进 HAL_TIM_IRQHandler。
 - **RCC 使能**：AHBENR bit0=DMA1、bit17-20/22=GPIOA/B/C/D/F（无 GPIOE）；APB1ENR bit28=PWR、bit29=DAC；APB2ENR bit0=SYSCFG、bit9=ADC1。

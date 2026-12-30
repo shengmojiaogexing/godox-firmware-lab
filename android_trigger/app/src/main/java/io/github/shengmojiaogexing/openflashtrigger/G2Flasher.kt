@@ -112,7 +112,11 @@ class G2Flasher(
 
     private fun clrStatus() { tx.controlOut(0x21, DFU_CLRSTATUS, 0, iface, ByteArray(0), 2000) }
     private fun abort() { tx.controlOut(0x21, DFU_ABORT, 0, iface, ByteArray(0), 2000) }
-    private fun dnload(wValue: Int, data: ByteArray, timeoutMs: Int = 5000) { tx.controlOut(0x21, DFU_DNLOAD, wValue, iface, data, timeoutMs) }
+    private fun dnload(wValue: Int, data: ByteArray, timeoutMs: Int = 5000) {
+        val sent = tx.controlOut(0x21, DFU_DNLOAD, wValue, iface, data, timeoutMs)
+        if (sent != data.size) throw G2ProtocolError("DFU 写入长度异常 $sent / ${data.size} 字节")
+    }
+
     private fun upload(wValue: Int, length: Int, timeoutMs: Int = 5000): ByteArray = tx.controlIn(0xA1, DFU_UPLOAD, wValue, iface, length, timeoutMs)
 
     private fun makeIdle() {
@@ -126,24 +130,28 @@ class G2Flasher(
     }
 
     private fun waitDnloadDone(actionDesc: String, timeoutMs: Long = 15_000L, minPollMs: Long = 5L) {
-        val deadline = System.currentTimeMillis() + timeoutMs
-        var errs = 0
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
+        fun remainingMs(): Long {
+            val remaining = (deadline - System.nanoTime()) / 1_000_000L
+            if (remaining <= 0) throw G2ProtocolError("G2 $actionDesc 超时")
+            return remaining
+        }
+        var errors = 0
         while (true) {
-            val st = try { getStatus(5000).also { errs = 0 } } catch (e: FlashTransportError) {
-                errs++
-                if (errs > 2 || System.currentTimeMillis() >= deadline) throw G2ProtocolError("G2 $actionDesc 响应超时", e)
-                Thread.sleep(100); continue
-            }
-            if (st.state == STATE_DFU_DNBUSY) {
-                if (System.currentTimeMillis() > deadline) throw G2ProtocolError("G2 $actionDesc 超时")
-                Thread.sleep(maxOf(minPollMs, minOf(st.pollMs.toLong(), 5000L))); continue
+            val st = try {
+                getStatus(minOf(5_000L, remainingMs()).toInt()).also { errors = 0 }
+            } catch (e: FlashTransportError) {
+                if (++errors > 2) throw G2ProtocolError("G2 $actionDesc 等待设备响应超时", e)
+                Thread.sleep(minOf(100L, remainingMs()))
+                continue
             }
             if (st.status != 0 || st.state == STATE_DFU_ERROR) {
-                clrStatus(); throw G2ProtocolError("G2 $actionDesc 失败 (status=${st.status}, state=${st.state})")
+                clrStatus()
+                throw G2ProtocolError("G2 $actionDesc 失败 (bStatus=${st.status}, bState=${st.state})")
             }
             if (st.state == STATE_DFU_DNLOAD_IDLE || st.state == STATE_DFU_IDLE) return
-            if (System.currentTimeMillis() > deadline) throw G2ProtocolError("G2 $actionDesc 状态异常")
-            Thread.sleep(10)
+            val delay = if (st.state == STATE_DFU_DNBUSY) maxOf(minPollMs, st.pollMs.toLong()) else 10L
+            Thread.sleep(minOf(delay, remainingMs()))
         }
     }
 
@@ -156,17 +164,9 @@ class G2Flasher(
     }
 
     private fun eraseSector(addr: Long) {
-        val cmd = packAddrCmd(DFUSE_CMD_ERASE, addr)
-        for (attempt in 0 until 2) {
-            try {
-                dnload(0, cmd)
-                waitDnloadDone("擦除扇区 0x${addr.toString(16)}", timeoutMs = 15_000L, minPollMs = 50L)
-                return
-            } catch (e: G2ProtocolError) {
-                if (attempt == 0) { runCatching { makeIdle() }; continue }
-                throw e
-            }
-        }
+        // A lost response does not prove the erase failed. Only GETSTATUS may be retried.
+        dnload(0, packAddrCmd(DFUSE_CMD_ERASE, addr))
+        waitDnloadDone("擦除扇区 0x${addr.toString(16)}", timeoutMs = 15_000L, minPollMs = 50L)
     }
 
     private fun readFlashLayout(): Pair<String, List<FlashSector>> {

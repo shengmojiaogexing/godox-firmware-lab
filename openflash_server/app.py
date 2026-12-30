@@ -15,25 +15,61 @@ import time
 import urllib.error
 import urllib.request
 import zipfile
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 
-import store
+if __package__:
+    from . import store
+else:
+    import store
+
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    store.ensure_dirs()
+    store.init_db()
+    yield
+
 
 HERE = Path(__file__).resolve().parent
-app = FastAPI(title="OpenFlash Update Center", docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(title="OpenFlash Update Center", docs_url=None, redoc_url=None, openapi_url=None,
+              lifespan=_lifespan)
 
 _LOGIN_FAILS: dict[str, list[float]] = {}
+_ACCESS_FAILS: dict[str, list[float]] = {}
+_FAILURE_CAPACITY = 4096
+_ACCESS_ATTEMPTS = 12
+_ACCESS_WINDOW = 60
 _LOCK = threading.Lock()
 _COOKIE = "of_session"
 
 
 def _client_ip(request: Request) -> str:
-    fwd = request.headers.get("x-forwarded-for") or ""
-    return (fwd.split(",")[0].strip() if fwd else (request.client.host if request.client else "unknown"))
+    # Uvicorn handles forwarded headers from its configured trusted proxy peers.
+    return request.client.host if request.client else "unknown"
+
+
+def _check_attempts(failures, ip, limit, window, message):
+    now = time.monotonic()
+    with _LOCK:
+        recent = [t for t in failures.get(ip, ()) if now - t < window]
+        if not recent:
+            failures.pop(ip, None)
+        else:
+            failures[ip] = recent
+        if len(recent) >= limit:
+            retry = max(1, int(window - (now - recent[0])) + 1)
+            raise HTTPException(429, message, headers={"Retry-After": str(retry), "Cache-Control": "no-store"})
+
+
+def _record_failure(failures, ip):
+    with _LOCK:
+        if ip not in failures and len(failures) >= _FAILURE_CAPACITY:
+            failures.pop(next(iter(failures)))
+        failures.setdefault(ip, []).append(time.monotonic())
 
 
 def _cookie_secure(request: Request) -> bool:
@@ -66,14 +102,26 @@ def require_admin(user: dict[str, Any] = Depends(require_user)) -> dict[str, Any
     return user
 
 
-def _json_body(awaitable) -> dict[str, Any]:
-    return {}
+async def _bounded_body(request: Request, limit: int) -> bytes:
+    raw = bytearray()
+    async for chunk in request.stream():
+        if len(raw) + len(chunk) > limit:
+            raise HTTPException(413, "请求内容过长")
+        raw.extend(chunk)
+    return bytes(raw)
 
 
-@app.on_event("startup")
-def _startup() -> None:
-    store.ensure_dirs()
-    store.init_db()
+async def _small_json_body(request: Request, *, optional: bool = False) -> dict[str, Any]:
+    raw = await _bounded_body(request, 4096)
+    if not raw and optional:
+        return {}
+    try:
+        body = json.loads(raw)
+    except (ValueError, RecursionError):
+        body = None
+    if not isinstance(body, dict):
+        raise HTTPException(400, "请提交 JSON 对象")
+    return body
 
 
 # --------------------------------------------------------------------------- #
@@ -181,8 +229,8 @@ def file_core(platform: str, filename: str) -> FileResponse:
     if not str(path).startswith(str(base.resolve()) + os.sep) or not path.is_file():
         raise HTTPException(status_code=404, detail="not found")
     media = "application/json" if filename.endswith(".json") else "application/octet-stream"
-    return FileResponse(path, media_type=media, filename=filename,
-                        headers={"Cache-Control": "public, max-age=300"})
+    cache = "no-store" if filename.endswith((".json", ".sig")) else "public, max-age=300"
+    return FileResponse(path, media_type=media, filename=filename, headers={"Cache-Control": cache})
 
 
 # --------------------------------------------------------------------------- #
@@ -191,21 +239,18 @@ def file_core(platform: str, filename: str) -> FileResponse:
 @app.post("/openflash/api/admin/login")
 async def admin_login(request: Request, response: Response) -> JSONResponse:
     ip = _client_ip(request)
-    now = time.time()
-    recent = [t for t in _LOGIN_FAILS.get(ip, []) if now - t < 300]
-    if len(recent) >= 8:
-        raise HTTPException(status_code=429, detail="登录失败次数过多，请稍后再试")
-    try:
-        body = await request.json()
-    except Exception:
-        raise HTTPException(status_code=400, detail="bad json")
-    user = store.authenticate(str(body.get("username") or ""), str(body.get("password") or ""))
+    body = await _small_json_body(request)
+    _check_attempts(_LOGIN_FAILS, ip, 8, 300, "登录失败次数过多，请稍后再试")
+    username, password = body.get("username"), body.get("password")
+    if not isinstance(username, str) or not isinstance(password, str):
+        raise HTTPException(400, "用户名和密码必须是文本")
+    user = store.authenticate(username, password)
     if not user:
-        recent.append(now)
-        _LOGIN_FAILS[ip] = recent
+        _record_failure(_LOGIN_FAILS, ip)
         raise HTTPException(status_code=401, detail="用户名或密码错误")
-    _LOGIN_FAILS.pop(ip, None)
-    token = store.make_session(user)
+    with _LOCK:
+        _LOGIN_FAILS.pop(ip, None)
+    token = store.make_session(user, login_password=password)
     response = JSONResponse({"ok": True, "user": {"username": user["username"], "role": user["role"], "display_name": user.get("display_name", "")}})
     response.set_cookie(_COOKIE, token, max_age=store.SESSION_HOURS * 3600, httponly=True, samesite="lax",
                         secure=_cookie_secure(request), path="/openflash")
@@ -214,7 +259,8 @@ async def admin_login(request: Request, response: Response) -> JSONResponse:
 
 
 @app.post("/openflash/api/admin/logout")
-def admin_logout(response: Response) -> JSONResponse:
+def admin_logout(request: Request) -> JSONResponse:
+    store.revoke_session(request.cookies.get(_COOKIE, ""))
     response = JSONResponse({"ok": True})
     response.delete_cookie(_COOKIE, path="/openflash")
     return response
@@ -240,6 +286,7 @@ def admin_overview(user: dict[str, Any] = Depends(require_user)) -> JSONResponse
         "core": core,
         "announcements": store.announcement_rows(limit=50, include_all=True),
         "sync": store.github_state(),
+        "access": store.access_snapshot(),
         "audit": store.audit_rows(60),
         "users": users,
         "limits": {"min_core": store.MIN_CORE, "repo": store.REPO, "branch": store.BRANCH},
@@ -319,11 +366,9 @@ def _locate_tree(root: Path) -> Path:
 @app.post("/openflash/api/admin/content/upload")
 async def content_upload(request: Request, version: str = "", notes: str = "", commit: str = "",
                          publish: int = 0, user: dict[str, Any] = Depends(require_user)) -> JSONResponse:
-    data = await request.body()
+    data = await _bounded_body(request, 160 * 1024 * 1024)
     if not data:
         raise HTTPException(status_code=400, detail="空文件")
-    if len(data) > 160 * 1024 * 1024:
-        raise HTTPException(status_code=413, detail="内容包过大（>160MB）")
     tmp = Path(tempfile.mkdtemp(prefix="of-upload-", dir=str(store.DATA_ROOT / "tmp")))
     try:
         _extract_zip_bytes(data, tmp)
@@ -380,11 +425,9 @@ def content_rollback(version: str, user: dict[str, Any] = Depends(require_admin)
 @app.post("/openflash/api/admin/core/upload")
 async def core_upload(request: Request, platform: str = "", version: str = "", version_code: int = 0,
                       notes: str = "", filename: str = "", user: dict[str, Any] = Depends(require_admin)) -> JSONResponse:
-    data = await request.body()
+    data = await _bounded_body(request, 256 * 1024 * 1024)
     if not data:
         raise HTTPException(status_code=400, detail="空文件")
-    if len(data) > 260 * 1024 * 1024:
-        raise HTTPException(status_code=413, detail="文件过大（>260MB）")
     fn = filename or request.headers.get("x-filename", "")
     if not fn:
         ext = ".apk" if platform == "android" else ".exe"
@@ -412,7 +455,7 @@ def core_rollback(platform: str, version: str, user: dict[str, Any] = Depends(re
 @app.post("/openflash/api/admin/users")
 async def user_create(request: Request, user: dict[str, Any] = Depends(require_admin)) -> JSONResponse:
     try:
-        body = await request.json()
+        body = await _small_json_body(request)
         row = store.create_updater(body, user["username"])
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -422,7 +465,7 @@ async def user_create(request: Request, user: dict[str, Any] = Depends(require_a
 @app.post("/openflash/api/admin/users/{uid}")
 async def user_update(uid: int, request: Request, user: dict[str, Any] = Depends(require_admin)) -> JSONResponse:
     try:
-        body = await request.json()
+        body = await _small_json_body(request)
         row = store.update_updater(uid, body, user["username"])
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -493,3 +536,90 @@ def admin_page() -> FileResponse:
     if not p.is_file():
         raise HTTPException(status_code=404, detail="admin page missing")
     return FileResponse(p, media_type="text/html; charset=utf-8", headers={"Cache-Control": "no-store"})
+
+
+def _access_response(data) -> JSONResponse:
+    return JSONResponse(data, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/openflash/api/v1/access/status")
+def access_status() -> JSONResponse:
+    return _access_response({"ok": True, **store.access_snapshot()})
+
+
+def _access_client(body):
+    platform, client = body.get("platform"), body.get("client_id")
+    try:
+        store.validate_access_client(platform, client)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return platform, client
+
+
+@app.post("/openflash/api/v1/access/verify")
+async def access_verify(request: Request) -> JSONResponse:
+    body = await _small_json_body(request)
+    client = _access_client(body)
+    code = body.get("code")
+    if not isinstance(code, str) or not code.strip() or len(code) > 64:
+        raise HTTPException(400, "请输入有效授权码")
+    ip = _client_ip(request)
+    _check_attempts(_ACCESS_FAILS, ip, _ACCESS_ATTEMPTS, _ACCESS_WINDOW, "授权失败次数过多，请稍后再试")
+    try:
+        result = store.access_verify_code(code, *client)
+    except ValueError as exc:
+        if isinstance(exc, store.InvalidAccessCode):
+            _record_failure(_ACCESS_FAILS, ip)
+        raise HTTPException(403, str(exc), headers={"Cache-Control": "no-store"}) from exc
+    with _LOCK:
+        _ACCESS_FAILS.pop(ip, None)
+    return _access_response(result)
+
+
+@app.post("/openflash/api/v1/access/check")
+async def check_access(request: Request) -> JSONResponse:
+    body = await _small_json_body(request)
+    return _access_response(store.access_check(body.get("token", ""), *_access_client(body)))
+
+
+@app.get("/openflash/api/admin/access")
+def admin_access(user: dict[str, Any] = Depends(require_admin)) -> JSONResponse:
+    return access_status()
+
+
+@app.post("/openflash/api/admin/access/rotate")
+async def admin_access_rotate(request: Request, user: dict[str, Any] = Depends(require_admin)) -> JSONResponse:
+    body = await _small_json_body(request)
+    if type(body.get("open", True)) is not bool:
+        raise HTTPException(400, "开放状态必须是布尔值")
+    group = body.get("qq_group", "")
+    if not isinstance(group, str):
+        raise HTTPException(400, "请填写正确的 QQ 群号")
+    try:
+        result = store.access_rotate(body.get("open", True), user["username"], user["role"],
+                                     group.strip(), expected_epoch=body.get("expected_epoch"))
+    except store.AccessConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    return _access_response({"ok": True, **result})
+
+
+async def _set_access(request: Request, user: dict, opened: bool) -> JSONResponse:
+    body = await _small_json_body(request, optional=True)
+    try:
+        result = store.access_set_open(opened, user["username"], user["role"],
+                                       expected_epoch=body.get("expected_epoch"))
+    except store.AccessConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return _access_response({"ok": True, **result})
+
+
+@app.post("/openflash/api/admin/access/open")
+async def admin_access_open(request: Request, user: dict[str, Any] = Depends(require_admin)) -> JSONResponse:
+    return await _set_access(request, user, True)
+
+
+@app.post("/openflash/api/admin/access/close")
+async def admin_access_close(request: Request, user: dict[str, Any] = Depends(require_admin)) -> JSONResponse:
+    return await _set_access(request, user, False)

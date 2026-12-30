@@ -172,6 +172,9 @@ def _cmd_flash(args: argparse.Namespace) -> int:
         print(f"\n[失败] {exc}")
         return 1
 
+    if res.get("bytes_sent", 0) > res["bytes_written"]:
+        print("[待确认] 已发送全部数据，尾部回包未确认。请核实设备状态，勿自动重刷。")
+        return 2
     verb = "演练完成，模拟写入" if res["dry_run"] else "已刷入"
     print(f"[完成] {verb} {res['bytes_written']:,} 字节，耗时 {res['elapsed_sec']:.2f}s")
     return 0
@@ -227,9 +230,11 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, *, authorize=None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if authorize is not None and args.cmd != "inspect" and not authorize():
+        return 3
     try:
         return int(args.func(args))
     except (OSError, ValueError) as exc:

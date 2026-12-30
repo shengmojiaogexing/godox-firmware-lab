@@ -6,7 +6,10 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.text.InputFilter
+import android.text.InputType
 import android.widget.Toast
+import android.widget.EditText
 import androidx.core.content.FileProvider
 import com.chaquo.python.Python
 import org.json.JSONArray
@@ -23,14 +26,40 @@ import java.util.concurrent.atomic.AtomicBoolean
 object UpdateManager {
     private val started = AtomicBoolean(false)
 
+    fun requireAuthorized(activity: Activity, onCancel: () -> Unit = {}, onAuthorized: () -> Unit) {
+        if (activity.isFinishing || activity.isDestroyed) return
+        Thread {
+            try {
+                val py = Python.getInstance().getModule("mobile_studio_api")
+                val access = JSONObject(py.callAttr("access_status_json", activity.filesDir.absolutePath).toString())
+                activity.runOnUiThread {
+                    if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                    when {
+                        access.optBoolean("authorized", false) -> onAuthorized()
+                        !access.optBoolean("ok") || access.optBoolean("unavailable") ->
+                            retryAccess(activity, "暂时无法确认授权，请检查网络后重试。", onCancel, onAuthorized)
+                        !access.optBoolean("open") ->
+                            retryAccess(activity, "当前已关闭新授权。已授权用户可以重新检查。", onCancel, onAuthorized)
+                        else -> showAccess(activity, access.optString("qq_group", "546820728"), onCancel, onAuthorized)
+                    }
+                }
+            } catch (e: Throwable) {
+                activity.runOnUiThread {
+                    if (!activity.isFinishing && !activity.isDestroyed)
+                        retryAccess(activity, "暂时无法确认授权，请检查网络后重试。", onCancel, onAuthorized)
+                }
+            }
+        }.start()
+    }
+
     fun ensureChecked(activity: Activity) {
         if (!started.compareAndSet(false, true)) return
         Thread {
             try {
                 val core = try {
-                    activity.packageManager.getPackageInfo(activity.packageName, 0).versionName ?: "4.4.0"
+                    activity.packageManager.getPackageInfo(activity.packageName, 0).versionName ?: "4.4.1"
                 } catch (_: Throwable) {
-                    "4.4.0"
+                    "4.4.1"
                 }
                 val py = Python.getInstance().getModule("mobile_studio_api")
                 val json = py.callAttr("update_check_json", activity.filesDir.absolutePath, core).toString()
@@ -40,6 +69,61 @@ object UpdateManager {
                 // 网络/更新中心异常时静默跳过，不阻塞主流程
             }
         }.start()
+    }
+
+    private fun retryAccess(activity: Activity, message: String, onCancel: () -> Unit, onAuthorized: () -> Unit) {
+        AlertDialog.Builder(activity)
+            .setTitle("软件授权")
+            .setMessage(message)
+            .setPositiveButton("重新检查") { _, _ -> requireAuthorized(activity, onCancel, onAuthorized) }
+            .setNegativeButton("返回") { _, _ -> onCancel() }
+            .setOnCancelListener { onCancel() }
+            .show()
+    }
+
+    private fun showAccess(activity: Activity, group: String, onCancel: () -> Unit, onAuthorized: () -> Unit) {
+        val input = EditText(activity).apply {
+            hint = "授权码"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            filters = arrayOf(InputFilter.LengthFilter(64))
+            isSaveEnabled = false
+            if (Build.VERSION.SDK_INT >= 26) importantForAutofill = android.view.View.IMPORTANT_FOR_AUTOFILL_NO
+        }
+        val dialog = AlertDialog.Builder(activity)
+            .setTitle("软件授权")
+            .setMessage("请加入 QQ 群 $group 获取本轮授权码。")
+            .setView(input)
+            .setPositiveButton("验证", null)
+            .setNegativeButton("返回") { _, _ -> onCancel() }
+            .setOnCancelListener { onCancel() }
+            .show()
+        val button = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+        button.setOnClickListener {
+            val code = input.text.toString().trim()
+            if (code.isBlank()) {
+                input.error = "请输入授权码"
+                return@setOnClickListener
+            }
+            button.isEnabled = false
+            input.isEnabled = false
+            Thread {
+                val result = runCatching {
+                    val py = Python.getInstance().getModule("mobile_studio_api")
+                    JSONObject(py.callAttr("access_verify_json", activity.filesDir.absolutePath, code).toString())
+                }.getOrNull()
+                activity.runOnUiThread {
+                    if (!dialog.isShowing || activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                    if (result?.optBoolean("authorized") == true) {
+                        dialog.dismiss()
+                        onAuthorized()
+                    } else {
+                        input.isEnabled = true
+                        input.error = result?.optString("error", "授权失败") ?: "授权失败，请联网重试"
+                        button.isEnabled = true
+                    }
+                }
+            }.start()
+        }
     }
 
     private fun handleResult(activity: Activity, d: JSONObject) {
@@ -56,7 +140,7 @@ object UpdateManager {
             }
             val coreUpd = d.optJSONObject("core_update")
             if (coreUpd != null && coreUpd.length() > 0) {
-                showAnnouncements(activity, anns, onDone = { promptCore(activity, coreUpd, d.optString("core_version", "4.4.0")) })
+                showAnnouncements(activity, anns, onDone = { promptCore(activity, coreUpd, d.optString("core_version", "4.4.1")) })
             } else {
                 showAnnouncements(activity, anns)
             }

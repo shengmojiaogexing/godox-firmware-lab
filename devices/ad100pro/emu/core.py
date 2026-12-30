@@ -284,7 +284,7 @@ class VirtualInputs:
 
     Physical evidence (docs/04_ui_lcd.md, func_08008D00):
       * key matrix rows = GPIOB 3/4/5 (driven low one at a time, output),
-        columns = GPIOC 10/11/12/7 and GPIOD 4 (input with pull-up).
+        columns = GPIOC 10/11/12/7 and GPIOD 2 (input with pull-up).
       * a pressed matrix key pulls its column low while its row is driven low.
       * EXTI keys: power = PB0 / EXTI0, key2 = PA6 / EXTI6 (active low).
     Key ids accepted by the API:
@@ -302,7 +302,7 @@ class VirtualInputs:
         'k5': ('GPIOB', 5, 'GPIOC', 10),
         'k6': ('GPIOB', 5, 'GPIOC', 11),
         'k7': ('GPIOB', 5, 'GPIOC', 12),
-        'k8': ('GPIOB', 5, 'GPIOD', 4),
+        'k8': ('GPIOB', 5, 'GPIOD', 2),  # IDR mask 0x0004, scan result 0x020
         'k9': ('GPIOB', 5, 'GPIOC', 7),
     }
     # provisional UI button names -> physical key
@@ -357,9 +357,15 @@ class VirtualInputs:
             return n
         m = re.match(r'^r([0-2])c([0-4])$', n)
         if m:
-            return 'k%d' % (int(m.group(1)) * 3 + int(m.group(2)))
+            # Three rows with 3, 2 and 5 switches. Empty coordinates must
+            # never alias a key on the following row.
+            col = (('GPIOC', 10), ('GPIOC', 11), ('GPIOC', 12),
+                   ('GPIOC', 7), ('GPIOD', 2))[int(m.group(2))]
+            pins = ('GPIOB', 3 + int(m.group(1)), *col)
+            return next((key for key, value in self.MATRIX.items() if value == pins), None)
         if n.startswith('key') and n[3:].isdigit():
-            return 'k%s' % n[3:]
+            key = 'k%s' % n[3:]
+            return key if key in self.MATRIX else None
         return None
 
     def is_down(self, name):

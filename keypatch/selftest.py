@@ -225,6 +225,8 @@ def main(argv=None) -> int:
             continue
 
         orig = common.read_file(src_path)
+        if info.get("alternate_sha256"):
+            info = common.stock_profile(info, sha(orig))
         if info.get("sha256") and sha(orig) != info["sha256"]:
             print("  [FAIL] 原厂固件 sha256 不匹配")
             fail += 1
@@ -265,6 +267,8 @@ def main(argv=None) -> int:
 
         if args.test_options:
             for vopts in _option_variants(info):
+                if info.get("alternate_sha256") and info["alternate_sha256"] == info.get("sha256") and vopts.get("native_ttl"):
+                    continue
                 vlabel = ", ".join("%s=%s" % (k, v) for k, v in vopts.items())
                 print("  --- 选项变体 (%s) ---" % vlabel)
                 vchecks: list[tuple[bool, str]] = []
@@ -301,7 +305,7 @@ def main(argv=None) -> int:
               % (passed_devs, fail, skipped_devs))
         return 1
     print("总自检结论: ALL PASS（%d 台通过, %d 台跳过）" % (passed_devs, skipped_devs))
-    print("提示：成品 bin 在 %s，用官方 G3 升级软件刷入；刷机步骤见 keypatch/README.md" % out_dir)
+    print("自检输出目录 %s。请按设备主板和实际格式区分 G1 / G2 / G3，详见 keypatch/README.md。" % out_dir)
     return 0
 
 

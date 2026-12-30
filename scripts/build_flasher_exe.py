@@ -12,10 +12,12 @@
 from __future__ import annotations
 
 import os
+import importlib.util
 import platform
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -103,6 +105,11 @@ def _find_macos_usb_dylibs() -> list[Path]:
 
 def main() -> int:
     is_mac = sys.platform == "darwin"
+    # Dynamic device imports otherwise make a broken build look successful.
+    missing = [dep for dep in ("unicorn", "capstone", "bleak", "serial") if not importlib.util.find_spec(dep)]
+    if missing:
+        print("[ERROR] 缺少桌面功能依赖: " + ", ".join(missing))
+        return 1
     if BUILD_TMP.exists():
         shutil.rmtree(BUILD_TMP, ignore_errors=True)
     BUILD_TMP.mkdir(parents=True, exist_ok=True)
@@ -116,11 +123,10 @@ def main() -> int:
     for sub in ("devices", "families"):
         src_sub = REPO / "keypatch" / sub
         dst_sub = kp_stage / sub
-        shutil.copytree(
-            src_sub,
-            dst_sub,
-            ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.bak"),
-        )
+        for src in src_sub.rglob("*.py"):
+            dest = dst_sub / src.relative_to(src_sub)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dest)
     for pyf in (REPO / "keypatch").glob("*.py"):
         if pyf.name.startswith("verify_"):
             continue
@@ -155,9 +161,9 @@ def main() -> int:
         "torch", "torchvision", "torchaudio", "ultralytics", "numpy", "scipy",
         "matplotlib", "PIL", "cv2", "pandas", "sympy", "sklearn", "tensorflow",
         "PyQt5", "PyQt6", "PySide2", "PySide6", "tkinter", "wx", "lxml",
-        "cryptography", "unicorn", "capstone", "keystone", "pefile", "frida",
+        "cryptography", "keystone", "pefile", "frida",
         "selenium", "aiohttp", "fastapi", "starlette", "uvicorn", "sqlalchemy",
-        "bleak", "winsdk", "winrt", "win32com", "pythoncom", "pywintypes",
+        "win32com", "pythoncom", "pywintypes",
         "requests", "urllib3", "httpx", "certifi", "beautifulsoup4", "bs4",
         "yaml", "jinja2", "pydantic", "pytest", "unittest", "pydoc", "doctest",
     ]
@@ -181,6 +187,14 @@ def main() -> int:
         "--add-data", f"{st_stage}{data_sep}studio",
         "--add-data", f"{bb_stage}{data_sep}ble_bridge",
         "--add-data", f"{REPO / 'flasher' / 'drivers'}{data_sep}flasher/drivers",
+        "--add-data", f"{REPO / 'README.md'}{data_sep}.",
+        "--add-data", f"{REPO / 'docs' / 'images'}{data_sep}docs/images",
+        "--collect-all", "unicorn",
+        "--collect-all", "capstone",
+        "--hidden-import", "bleak",
+        "--hidden-import", "serial.tools.list_ports",
+        "--hidden-import", "sim.manager",
+        "--hidden-import", "sim.router",
         "--hidden-import", "flasher",
         "--hidden-import", "flasher.auto_match",
         "--hidden-import", "flasher.engine",
@@ -205,6 +219,32 @@ def main() -> int:
         "--hidden-import", "protocols.sidande_sis",
         "--hidden-import", "sqlite3",
     ]
+    # The simulator loads these modules by filename. Never bundle local stock images.
+    for directory, names in {
+        "devices/x3c/emu": ("xmc", "machine", "demo_x3", "display"),
+        "devices/ad100pro/emu": ("cc2500", "core", "render_screen"),
+        "devices/ad200pro/sim": ("firmware", "device", "tracer", "cc2500", "peripherals", "machine"),
+    }.items():
+        for name in names:
+            cmd += ["--add-data", f"{REPO / directory / (name + '.py')}{data_sep}{directory}"]
+    if sys.platform == "win32":
+        # The bootloader process can terminate inside Unicorn on Windows. Use the
+        # matching CPython host with an isolated path and the modules collected
+        # by PyInstaller. The user still launches one standalone file.
+        python_dir = Path(sys.base_prefix)
+        pth = BUILD_TMP / f"python{sys.version_info.major}{sys.version_info.minor}._pth"
+        pth.write_text(".\nbase_library.zip\n", encoding="ascii")
+        license_path = BUILD_TMP / "LICENSE.python.txt"
+        shutil.copy2(python_dir / "LICENSE.txt", license_path)
+        cmd += [
+            "--debug", "noarchive",
+            "--hidden-import", "runpy",
+            "--hidden-import", "flasher.desktop_launcher",
+            "--add-binary", f"{python_dir / 'pythonw.exe'}{data_sep}.",
+            "--add-data", f"{pth}{data_sep}.",
+            "--add-data", f"{license_path}{data_sep}.",
+            "--add-data", f"{REPO / 'scripts' / 'windows_runtime.py'}{data_sep}.",
+        ]
     if is_mac:
         cmd += ["--osx-bundle-identifier", "online.zezero.openflashstudio"]
         for opt_mod in ("hid", "usb", "usb.core", "usb.util", "usb.backend.libusb1"):
@@ -270,6 +310,26 @@ def main() -> int:
                 print(f"[OK] 已生成 macOS 压缩包: {zip_out} ({mb_z:.2f} MB)")
     else:
         exe_path = DIST_DIR / f"{EXE_NAME}.exe"
+        if sys.platform == "win32":
+            if not exe_path.is_file():
+                print("[ERROR] 未生成 Windows 可执行文件")
+                return 1
+            from PyInstaller.archive.readers import CArchiveReader
+            for entry in CArchiveReader(str(exe_path)).toc:
+                name = entry.replace("\\", "/").lower()
+                if (name.endswith((".bin", ".dfu", ".fri", ".pem", ".key", ".sqlite3", ".p12"))
+                        or name.rsplit("/", 1)[-1] in {"key.txt", "key_presets.json", "access.json", ".env"}):
+                    print("[ERROR] 产物含本机数据或固件，请检查打包清单")
+                    return 1
+            # A successful PyInstaller exit does not prove that native libraries can run.
+            with tempfile.TemporaryDirectory() as tmp:
+                env = dict(os.environ, GODOX_DATA_DIR=tmp, OPENFLASH_DATA_DIR=tmp)
+                for key in ("OPENFLASH_ACTIVE_CONTENT", "PYTHONPATH", "LIBUNICORN_PATH"):
+                    env.pop(key, None)
+                rc = subprocess.call([str(exe_path), "--check-package"], env=env, cwd=tmp, timeout=90)
+                if rc:
+                    print(f"[ERROR] 桌面程序离线自检失败 ({rc:#x})，请勿分发")
+                    return 1
         if exe_path.is_file():
             mb = exe_path.stat().st_size / (1024 * 1024)
             print(f"\n[OK] 已生成独立可执行文件: {exe_path} ({mb:.2f} MB)")

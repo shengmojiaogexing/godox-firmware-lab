@@ -25,6 +25,81 @@ class FlashStudioTest {
     }
 
     @Test
+    fun compareLocalFirmwareIndexWithDesktop() {
+        val index = System.getenv("OPENFLASH_TEST_FIRMWARE_INDEX")
+        org.junit.Assume.assumeTrue("No local firmware fixtures", !index.isNullOrBlank())
+        var checked = 0
+        java.io.File(index!!).forEachLine(Charsets.UTF_8) { row ->
+            val fields = row.split('\t')
+            val source = java.io.File(fields[0])
+            val info = FirmwareProbe.inspect(source.readBytes(), source.name)
+            assertTrue(source.name + " " + info.errors, info.valid)
+            assertEquals(source.name, fields[1], info.formatId)
+            assertEquals(source.name, fields[2].toInt(), info.payloadSize)
+            assertEquals(source.name, fields[3].toLong(), info.baseAddr ?: 0L)
+            assertEquals(source.name, fields[4], info.sha256)
+            assertEquals(source.name, fields[5], FirmwareProbe.sha256Hex(info.payload))
+            if (info.protocol == "G3") assertEquals(source.name, true, info.armVectorOk)
+            checked++
+        }
+        assertTrue(checked > 0)
+        println("Desktop / Android firmware matches: $checked")
+    }
+
+    @Test
+    fun rejectUnusableG3ImagesAndRecognizeX3ProApplicationBase() {
+        val name = "X3ProS_V1.11.bin"
+        val x3 = ByteArray(0x12000)
+        ByteBuffer.wrap(x3).order(ByteOrder.LITTLE_ENDIAN)
+            .putInt(0x20270000).putInt(0x0803139D).putInt(0x0803022D).putInt(0x08030231)
+        for (data in listOf(x3, FirmwareProbe.packG3V2Container(x3, name))) {
+            val fw = FirmwareProbe.inspect(data, name)
+            assertTrue(fw.valid)
+            assertEquals(true, fw.armVectorOk)
+            assertEquals(0x08020000L, fw.baseAddr)
+        }
+        val inputs = listOf("invalid".toByteArray(), x3.copyOf(4096), makeValidArmBin(1023),
+            ByteArray(2048), ByteArray(2048) { 0xFF.toByte() }, "not firmware ".repeat(128).toByteArray())
+        for (input in inputs) {
+            for (data in listOf(input, FirmwareProbe.packG3V2Container(input, name))) {
+                val fw = FirmwareProbe.inspect(data, name)
+                assertFalse(fw.valid)
+                assertTrue(fw.errors.isNotEmpty())
+            }
+        }
+        val broken = FirmwareProbe.packG3V2Container(x3, name)
+        broken[x3.size + 16] = 0xFF.toByte()
+        assertFalse(FirmwareProbe.inspect(broken, name).valid)
+        org.junit.Assert.assertThrows(IllegalArgumentException::class.java) {
+            FirmwareProbe.inspect(x3, "invalid.zip")
+        }
+    }
+
+    @Test
+    fun zipImportRequiresSingleImageOrExactStockDigest() {
+        val small = makeValidArmBin(2048)
+        val large = makeValidArmBin(4096)
+        val out = ByteArrayOutputStream()
+        ZipOutputStream(out).use { zip ->
+            for ((path, data) in listOf("__MACOSX/._example.bin" to small,
+                "Z01/X2T-S.bin" to large, "normal/X2T-S.bin" to small)) {
+                zip.putNextEntry(ZipEntry(path))
+                zip.write(data)
+                zip.closeEntry()
+            }
+        }
+        val bytes = out.toByteArray()
+        val ambiguous = runCatching { FirmwareProbe.inspect(bytes, "multiple.zip") }.exceptionOrNull()
+        assertTrue(ambiguous is IllegalArgumentException && ambiguous.message!!.contains("多份"))
+        val target = FirmwareProbe.sha256Hex(small)
+        val exact = FirmwareProbe.extractFromZip(bytes, "stock.zip") { it == target }
+        assertEquals("normal/X2T-S.bin", exact.third)
+        assertArrayEquals(small, exact.first)
+        assertTrue(runCatching { FirmwareProbe.extractFromZip(bytes, "wrong.zip") { false } }.isFailure)
+        assertTrue(runCatching { FirmwareProbe.readFirmwareInput(large.inputStream(), small.size) }.isFailure)
+    }
+
+    @Test
     fun testKey16ValidationAndAr128DerivationMatchesPythonGoldenVectors() {
         // Forbidden & public sync rejected
         assertNotNull(FirmwarePatcher.validateKey16(0x0000))
@@ -140,32 +215,70 @@ class FlashStudioTest {
         }
 
         // G3 V2.0 mock flash
+        checkG3("iT30ProS", 0x09)
+    }
+
+    @Test
+    fun rejectsEmptyLiveModelAndWrongBlockAck() {
+        checkG3("", 0x09)
+        checkG3("iT30ProS", 0x03)
+    }
+
+    @Test
+    fun acceptsG3ReadbackPayloadsWithoutTreatingThemAsBlockNumbers() {
+        checkG3("iT30ProS", 0x09, readback = true)
+    }
+
+    @Test
+    fun rejectsInconsistentLiveIdsBeforeErase() {
+        checkG3("iT30ProS", 0x09, secondModel = "iT30ProC")
+        checkG3("iT30ProS", 0x09, secondModel = "")
+    }
+
+    private fun checkG3(model: String, blockAck: Int, readback: Boolean = false, secondModel: String = model) {
+        var probes = 0
+        val identityMismatch = model != secondModel
+        fun probeReply() = (if (probes++ == 0) model else secondModel).toByteArray()
+
         val payload = makeValidArmBin(2500)
         val container = FirmwareProbe.packG3V2Container(payload, "iT30ProS_V1.08.bin")
         val fw = FirmwareProbe.inspect(container, "iT30ProS_V1.08.bin")
         val rxQueue = ArrayDeque<ByteArray>()
         var expectPkts = 0
         var writtenBlocks = 0
+        var erased = false
         val mockHid = object : FlashHidTransport {
             override fun writeReport(report65: ByteArray) {
                 if (expectPkts > 0) {
                     expectPkts--
                     if (expectPkts == 0) {
                         writtenBlocks++
-                        rxQueue.addLast(G3Flasher.buildFrame(0x09))
+                        rxQueue.addLast(G3Flasher.buildFrame(blockAck, if (readback) byteArrayOf(0x46, writtenBlocks.toByte()) else byteArrayOf()))
                     }
                     return
                 }
                 val parsed = G3Flasher.parseResponse(report65) ?: return
                 when (parsed.first) {
-                    G3Flasher.CMD_PROBE -> rxQueue.addLast(G3Flasher.buildFrame(G3Flasher.RESP_PROBE_V2, "iT30ProS".toByteArray()))
-                    G3Flasher.CMD_PREPARE -> rxQueue.addLast(G3Flasher.buildFrame(0x01))
+                    G3Flasher.CMD_PROBE -> rxQueue.addLast(G3Flasher.buildFrame(G3Flasher.RESP_PROBE_V2, probeReply()))
+                    G3Flasher.CMD_PREPARE -> { erased = true; rxQueue.addLast(G3Flasher.buildFrame(0x01)) }
                     G3Flasher.CMD_START -> rxQueue.addLast(G3Flasher.buildFrame(0x03))
                     G3Flasher.CMD_BLOCK_V2 -> expectPkts = 16
                 }
             }
             override fun readReport(timeoutMs: Int): ByteArray = if (rxQueue.isEmpty()) ByteArray(0) else rxQueue.removeFirst()
             override fun close() {}
+        }
+        if (model.isEmpty() || identityMismatch || blockAck != 0x09) {
+            if (model.isEmpty()) {
+                // Queue a stale scan result ahead of the empty live reply.
+                rxQueue.addLast(G3Flasher.buildFrame(G3Flasher.RESP_PROBE_V2, "iT30ProS".toByteArray()))
+            }
+            org.junit.Assert.assertThrows(G3ProtocolError::class.java) {
+                G3Flasher(mockHid).flash(fw, expectedV2 = true, expectedDeviceId = "iT30ProS")
+            }
+            assertEquals(model.isNotEmpty() && !identityMismatch, erased)
+            assertEquals(if (model.isEmpty() || identityMismatch) 0 else 1, writtenBlocks)
+            return
         }
         G3Flasher(mockHid).flash(fw, expectedV2 = true, expectedDeviceId = "iT30ProS")
         assertEquals(3, writtenBlocks)

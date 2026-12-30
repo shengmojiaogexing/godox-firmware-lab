@@ -13,11 +13,14 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import http.client
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -30,8 +33,10 @@ UPDATE_BASE = os.environ.get("OPENFLASH_UPDATE_BASE", "https://studio.zero-ai.cl
 CHANNEL = os.environ.get("OPENFLASH_CHANNEL", "stable")
 PLATFORM_WINDOWS = "windows"
 PLATFORM_ANDROID = "android"
-CORE_VERSION_WINDOWS = "9.1.2-r7"
-CORE_VERSION_ANDROID = "4.4.0"
+CORE_VERSION_WINDOWS = "9.1.2-r12"
+CORE_VERSION_ANDROID = "4.4.1"
+# Only dated, commit-addressed GitHub sync snapshots are comparable with this build.
+BUNDLED_RULES_DATE = "2026.12.31"
 
 # 与服务器 /opt/zero-studio/shared/openflash/signing/private.pem 对应的 RSA-2048 公钥
 PUBLIC_N_B64 = (
@@ -39,6 +44,7 @@ PUBLIC_N_B64 = (
 )
 PUBLIC_E = 65537
 _SHA256_DIGESTINFO_PREFIX = bytes.fromhex("3031300d060960864801650304020105000420")
+_SERVICE_TIMEOUT = 15.0  # seconds; slow links can take over 10 s to return the first byte
 _MAX_MANIFEST_BYTES = 4 * 1024 * 1024
 _MAX_PACK_BYTES = 128 * 1024 * 1024
 _UA = "OpenFlashStudio-Updater/1.0"
@@ -170,28 +176,76 @@ def _read_json(path: str, default: Any = None) -> Any:
 
 
 def _write_json_atomic(path: str, data: Any) -> None:
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp.%d" % os.getpid()
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(data, fh, ensure_ascii=False, indent=2)
-    os.replace(tmp, path)
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    # Multiple HTTP workers in the same process can finish at the same time.
+    tmp = tempfile.NamedTemporaryFile("w", dir=target.parent, prefix=target.name + ".tmp.",
+                                      encoding="utf-8", delete=False)
+    try:
+        with tmp:
+            json.dump(data, tmp, ensure_ascii=False, indent=2)
+        os.replace(tmp.name, target)
+    finally:
+        Path(tmp.name).unlink(missing_ok=True)
+
+
+def _valid_version(version: Any) -> bool:
+    return (isinstance(version, str) and bool(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{2,63}", version))
+            and not version.endswith(".") and version.casefold() != "current.json")
 
 
 def current_pointer(root: str | None = None) -> dict[str, Any]:
-    return _read_json(os.path.join(content_root(root), "current.json"), {}) or {}
+    current = _read_json(os.path.join(content_root(root), "current.json"), {})
+    return current if isinstance(current, dict) and _valid_version(current.get("version")) else {}
+
+
+def bundled_rules_are_newer(pointer: dict[str, Any]) -> bool:
+    """Keep a deliberate, manually named release eligible, including explicit rollbacks."""
+    commit = pointer.get("commit")
+    if not isinstance(commit, str) or not re.fullmatch(r"[a-f0-9]{40}", commit):
+        return False
+    match = re.fullmatch(r"(\d{4}\.\d{2}\.\d{2})-" + commit[:7] + r"(?:-\d+)?",
+                         str(pointer.get("version") or ""))
+    return bool(match and match.group(1) < BUNDLED_RULES_DATE)
 
 
 def active_content_version(root: str | None = None) -> str:
-    return str(current_pointer(root).get("version") or "")
+    current = current_pointer(root)
+    return "" if bundled_rules_are_newer(current) else str(current.get("version") or "")
 
 
 def active_content_dir(root: str | None = None) -> str:
-    ptr = current_pointer(root)
-    version = str(ptr.get("version") or "")
+    version = active_content_version(root)
     if not version:
         return ""
     d = os.path.join(content_root(root), version)
-    return d if os.path.isdir(os.path.join(d, "keypatch")) else ""
+    if _is_link(Path(d)) or not os.path.isdir(os.path.join(d, "keypatch")):
+        return ""
+    return d
+
+
+def checkout_supersedes_pack(root: str) -> bool:
+    """Prefer newer checked-out source over its own older automatic snapshot.
+
+    Explicit/manual packs, packaged clients and unknown histories keep normal
+    priority. Never delete or rewrite the installed pointer.
+    """
+    if getattr(sys, "frozen", False) or not (Path(root) / ".git").exists():
+        return False
+    ptr = current_pointer(root)
+    commit = ptr.get("commit")
+    if not isinstance(commit, str) or len(commit) != 40 or any(c not in "0123456789abcdef" for c in commit):
+        return False
+    if not str(ptr.get("version", "")).endswith("-" + commit[:7]):
+        return False
+    import subprocess
+    try:
+        return subprocess.run(
+            ["git", "merge-base", "--is-ancestor", commit, "HEAD^"], cwd=root,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3,
+        ).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
 
 
 def activate_content(root: str | None = None) -> str:
@@ -200,6 +254,12 @@ def activate_content(root: str | None = None) -> str:
         set_data_dir(root)
     active = active_content_dir(root)
     if not active:
+        return ""
+    try:
+        pointer = current_pointer(root)
+        _validate_tree(Path(active), pointer["version"], pointer.get("pack_sha256"))
+    except (OSError, KeyError, ValueError, TypeError, RecursionError):
+        # Never put a partial or damaged installation on the import path.
         return ""
     kp = os.path.join(active, "keypatch")
     os.environ["OPENFLASH_ACTIVE_CONTENT"] = active
@@ -216,38 +276,75 @@ def activate_content(root: str | None = None) -> str:
 # --------------------------------------------------------------------------- #
 # HTTP / Manifest
 # --------------------------------------------------------------------------- #
-def _request_json(url: str, timeout: float = 10.0) -> dict[str, Any]:
+def _open_response(req, timeout):
+    """Close error replies too. HTTPError owns a live response until closed."""
+    try:
+        return urllib.request.urlopen(req, timeout=timeout)
+    except urllib.error.HTTPError as exc:
+        # A short JSON error can still be in flight when the client closes.
+        # Read at most one small reply before propagating the status.
+        with exc:
+            try:
+                exc.read(8192)
+            except (OSError, http.client.HTTPException):
+                pass
+        raise
+
+
+def _request_json(url: str, timeout: float = _SERVICE_TIMEOUT) -> dict[str, Any]:
     req = urllib.request.Request(url, headers={"User-Agent": _UA, "Accept": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        raw = resp.read(_MAX_MANIFEST_BYTES)
+    with _open_response(req, timeout) as resp:
+        raw = resp.read(_MAX_MANIFEST_BYTES + 1)
+    if len(raw) > _MAX_MANIFEST_BYTES:
+        raise ValueError("manifest too large")
     data = json.loads(raw.decode("utf-8"))
     if not isinstance(data, dict):
         raise ValueError("manifest is not an object")
     return data
 
 
-def _download_to(url: str, dest: str, *, max_bytes: int = _MAX_PACK_BYTES, timeout: float = 30.0,
-                 progress: Any = None) -> str:
+def _download_to(url: str, dest: str, *, max_bytes: int = _MAX_PACK_BYTES, timeout: float = 120.0,
+                 progress: Any = None, retries: int = 2) -> str:
     os.makedirs(os.path.dirname(dest), exist_ok=True)
-    tmp = dest + ".part.%d" % os.getpid()
-    total = 0
     req = urllib.request.Request(url, headers={"User-Agent": _UA})
-    with urllib.request.urlopen(req, timeout=timeout) as resp, open(tmp, "wb") as out:
-        while True:
-            chunk = resp.read(1024 * 256)
-            if not chunk:
-                break
-            total += len(chunk)
-            if total > max_bytes:
-                raise ValueError("download too large: %d > %d" % (total, max_bytes))
-            out.write(chunk)
-            if callable(progress):
-                try:
-                    progress(total)
-                except Exception:
-                    pass
-    os.replace(tmp, dest)
-    return dest
+    attempts = max(0, int(retries)) + 1
+    for attempt in range(attempts):
+        fd, tmp = tempfile.mkstemp(prefix=os.path.basename(dest) + ".part.", dir=os.path.dirname(dest))
+        os.close(fd)
+        total = 0
+        try:
+            with _open_response(req, timeout) as resp, open(tmp, "wb") as out:
+                while True:
+                    chunk = resp.read(1024 * 256)
+                    if not chunk:
+                        break
+                    total += len(chunk)
+                    if total > max_bytes:
+                        raise ValueError("download too large: %d > %d" % (total, max_bytes))
+                    out.write(chunk)
+                    if callable(progress):
+                        try:
+                            progress(total)
+                        except Exception:
+                            pass
+                expected = getattr(resp, "headers", {}).get("Content-Length")
+                if expected and int(expected) != total:
+                    raise OSError("download incomplete")
+            os.replace(tmp, dest)
+            return dest
+        except Exception as exc:
+            retryable = isinstance(exc, (OSError, http.client.HTTPException))
+            if isinstance(exc, urllib.error.HTTPError):
+                retryable = exc.code in (408, 429) or 500 <= exc.code < 600
+            if not retryable or attempt + 1 >= attempts:
+                raise
+            time.sleep(min(1.0 + attempt, 3.0))
+        finally:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+    raise RuntimeError("download retry loop exhausted")
 
 
 def manifest_url(platform: str, core_version: str, channel: str = CHANNEL) -> str:
@@ -255,7 +352,7 @@ def manifest_url(platform: str, core_version: str, channel: str = CHANNEL) -> st
     return f"{UPDATE_BASE}/api/v1/manifest?{qs}"
 
 
-def fetch_manifest(platform: str, core_version: str, channel: str = CHANNEL, timeout: float = 10.0) -> dict[str, Any]:
+def fetch_manifest(platform: str, core_version: str, channel: str = CHANNEL, timeout: float = _SERVICE_TIMEOUT) -> dict[str, Any]:
     return _request_json(manifest_url(platform, core_version, channel), timeout=timeout)
 
 
@@ -264,7 +361,7 @@ def announcements_url(platform: str = "", core_version: str = "", channel: str =
     return f"{UPDATE_BASE}/api/v1/announcements?{qs}"
 
 
-def check_updates(platform: str, core_version: str, channel: str = CHANNEL, timeout: float = 10.0,
+def check_updates(platform: str, core_version: str, channel: str = CHANNEL, timeout: float = _SERVICE_TIMEOUT,
                   root: str | None = None) -> dict[str, Any]:
     try:
         manifest = fetch_manifest(platform, core_version, channel, timeout=timeout)
@@ -272,8 +369,30 @@ def check_updates(platform: str, core_version: str, channel: str = CHANNEL, time
         return {"ok": False, "error": str(exc), "platform": platform, "core_version": core_version}
     cur_content = active_content_version(root)
     content = manifest.get("content") or None
+    core_map = manifest.get("core") or {}
+    if ((content is not None and not isinstance(content, dict)) or not isinstance(core_map, dict)
+            or (core_map.get(platform) is not None and not isinstance(core_map[platform], dict))):
+        return {"ok": False, "error": "更新清单格式不正确", "platform": platform, "core_version": core_version}
+    skipped = ""
+    if content and bundled_rules_are_newer(content):
+        skipped = content["version"]
+        content = None
     content_update = None
-    if content and str(content.get("version") or "") and str(content.get("version")) != cur_content:
+    if content and cur_content and content.get("version") == cur_content:
+        old_sha = current_pointer(root).get("sha256")
+        if old_sha and content.get("sha256") and old_sha != content["sha256"]:
+            return {"ok": False, "error": "同一版本的内容包摘要发生变化，请等待新的版本号",
+                    "platform": platform, "core_version": core_version, "current_content": cur_content}
+    damaged = ""
+    if cur_content:
+        directory = active_content_dir(root)
+        try:
+            if not directory:
+                raise ValueError("missing installed content")
+            _validate_tree(Path(directory), cur_content, current_pointer(root).get("pack_sha256"))
+        except (OSError, ValueError, TypeError, RecursionError):
+            damaged, cur_content = cur_content, ""
+    if content and str(content.get("version") or "") and str(content["version"]) != cur_content:
         content_update = {
             "version": content.get("version"),
             "notes": content.get("notes", ""),
@@ -281,7 +400,7 @@ def check_updates(platform: str, core_version: str, channel: str = CHANNEL, time
             "size": content.get("size"),
             "commit": content.get("commit", ""),
         }
-    core = (manifest.get("core") or {}).get(platform) or None
+    core = core_map.get(platform) or None
     core_update = None
     if core and str(core.get("version") or "") and _version_key(str(core.get("version"))) > _version_key(core_version):
         core_update = {
@@ -299,6 +418,8 @@ def check_updates(platform: str, core_version: str, channel: str = CHANNEL, time
         "channel": channel,
         "checked_at": _now_iso(),
         "current_content": cur_content,
+        "damaged_content": damaged,
+        "skipped_older_content": skipped,
         "content_update": content_update,
         "core_update": core_update,
         "announcements": manifest.get("announcements") or [],
@@ -309,18 +430,92 @@ def check_updates(platform: str, core_version: str, channel: str = CHANNEL, time
 # --------------------------------------------------------------------------- #
 # 内容包安装
 # --------------------------------------------------------------------------- #
+_PACK_FILES = {"openflash-pack.json", "openflash-pack.sig"}
+_INSTALL_LOCK = threading.RLock()
+
+
+def _is_link(path: Path) -> bool:
+    return path.is_symlink() or getattr(path, "is_junction", lambda: False)()
+
+
+def _valid_pack_member(name: str) -> bool:
+    return name in _PACK_FILES or bool(re.fullmatch(
+        r"keypatch/(?:(?:devices|families)/)?[A-Za-z_][A-Za-z0-9_]*\.py", name))
+
+
 def _safe_zip_extract(zf: zipfile.ZipFile, dest: str) -> None:
-    dest_abs = os.path.abspath(dest)
-    for info in zf.infolist():
-        name = info.filename
-        if not name or name.endswith("/"):
+    entries = zf.infolist()
+    if len(entries) > 5000 or sum(m.file_size for m in entries) > _MAX_PACK_BYTES:
+        raise ValueError("content pack too large")
+    seen = set()
+    for info in entries:
+        if info.is_dir():
             continue
-        target = os.path.abspath(os.path.join(dest_abs, name))
-        if not (target == dest_abs or target.startswith(dest_abs + os.sep)):
-            raise ValueError("unsafe zip path: %s" % name)
-        os.makedirs(os.path.dirname(target), exist_ok=True)
-        with zf.open(info) as src, open(target, "wb") as out:
+        name = info.filename
+        if not _valid_pack_member(name) or name.casefold() in seen:
+            raise ValueError("invalid or duplicate content pack file")
+        seen.add(name.casefold())
+        target = Path(dest, *name.split("/"))
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with zf.open(info) as src, target.open("xb") as out:
             shutil.copyfileobj(src, out)
+
+
+def _validate_tree(directory: Path, version: str, pack_digest: str | None = None) -> tuple[dict, str]:
+    if _is_link(directory):
+        raise ValueError("content directory is a link")
+    metadata = directory / "openflash-pack.json"
+    signature = directory / "openflash-pack.sig"
+    if metadata.stat().st_size > _MAX_MANIFEST_BYTES or signature.stat().st_size > 8192:
+        raise ValueError("invalid content manifest size")
+    raw = metadata.read_bytes()
+    digest = _sha256_bytes(raw)
+    if pack_digest and digest != pack_digest:
+        raise ValueError("content manifest hash mismatch")
+    pack = verify_content_pack(raw, signature.read_text(encoding="utf8").strip())
+    if pack.get("version") != version:
+        raise ValueError("content pack version mismatch")
+    files = pack.get("files")
+    if not isinstance(files, dict) or not {"keypatch/common.py", "keypatch/devices/__init__.py"} <= files.keys():
+        raise ValueError("content pack files map missing")
+    for name, expected in files.items():
+        if not _valid_pack_member(name) or name in _PACK_FILES:
+            raise ValueError("invalid signed file name")
+        target = directory / name
+        if target.is_symlink() or not target.is_file() or _sha256_file(str(target)) != expected:
+            raise ValueError("content pack file hash mismatch: " + name)
+    for item in directory.rglob("*"):
+        if _is_link(item):
+            raise ValueError("content pack link not allowed")
+        if item.is_dir():
+            continue
+        rel = item.relative_to(directory)
+        if rel.parent.name == "__pycache__" and item.suffix == ".pyc":
+            continue
+        if rel.as_posix() not in files and rel.as_posix() not in _PACK_FILES:
+            raise ValueError("unlisted content pack file")
+    return pack, digest
+
+
+def _repair_content(base: Path, dest: Path, staging: Path, digest: str, current: dict, sha: str) -> None:
+    """Replace only a known signed installation. Retain its damaged files outside import paths."""
+    meta = dest / "openflash-pack.json"
+    if (current.get("version") != dest.name or current.get("sha256") != sha
+            or current.get("pack_sha256") != digest or not dest.is_dir() or _is_link(dest)
+            or dest.resolve().parent != base.resolve() or _is_link(meta) or not meta.is_file()
+            or meta.stat().st_size > _MAX_MANIFEST_BYTES or _sha256_file(meta) != digest):
+        raise ValueError("内容目录与已签名安装不符，已保留原目录")
+    recovery = base / "_recovery"
+    recovery.mkdir(exist_ok=True)
+    if _is_link(recovery) or recovery.resolve().parent != base.resolve():
+        raise ValueError("无效的备份目录")
+    backup = Path(tempfile.mkdtemp(prefix="damaged-", dir=recovery)) / dest.name
+    os.replace(dest, backup)
+    try:
+        os.replace(staging, dest)
+    except OSError:
+        os.replace(backup, dest)
+        raise
 
 
 def verify_content_pack(pack_json_bytes: bytes, signature_b64: str) -> dict[str, Any]:
@@ -337,101 +532,80 @@ def verify_content_pack(pack_json_bytes: bytes, signature_b64: str) -> dict[str,
 def install_content_pack(manifest: dict[str, Any], platform: str, core_version: str,
                          root: str | None = None) -> dict[str, Any]:
     """下载、验签、校验并原子安装 manifest 中指定的内容包；下次启动生效。"""
-    info = manifest.get("content") or {}
-    version = str(info.get("version") or "")
-    url = str(info.get("url") or "")
+    info = manifest.get("content")
+    if not isinstance(info, dict) or not _valid_version(info.get("version")):
+        raise ValueError("invalid content version")
+    if bundled_rules_are_newer(info):
+        raise ValueError("自动内容包早于内置固件规则，已保留当前版本")
+    version = info["version"]
+    url = info.get("url")
     sha = str(info.get("sha256") or "").lower()
-    if not version or not url or not sha:
+    if not isinstance(url, str) or not url or not re.fullmatch(r"[a-f0-9]{64}", sha):
         raise ValueError("manifest has no content pack")
-    base = content_root(root)
-    os.makedirs(base, exist_ok=True)
-    current = current_pointer(root)
-    if current.get("version") == version and active_content_dir(root):
-        return {"version": version, "changed": False, "activated": False}
-    packs_dir = os.path.join(openflash_root(root), "tmp")
-    os.makedirs(packs_dir, exist_ok=True)
-    tmp_zip = os.path.join(packs_dir, f"content-{version}-{os.getpid()}.zip")
-    _download_to(url, tmp_zip, max_bytes=_MAX_PACK_BYTES)
-    if _sha256_file(tmp_zip) != sha:
-        try:
-            os.remove(tmp_zip)
-        except OSError:
-            pass
-        raise ValueError("content pack sha256 mismatch")
-    staging = os.path.join(packs_dir, f"staging-{version}-{os.getpid()}")
-    if os.path.isdir(staging):
-        shutil.rmtree(staging, ignore_errors=True)
-    os.makedirs(staging, exist_ok=True)
-    try:
-        with zipfile.ZipFile(tmp_zip) as zf:
-            _safe_zip_extract(zf, staging)
-        pack_path = os.path.join(staging, "openflash-pack.json")
-        sig_path = os.path.join(staging, "openflash-pack.sig")
-        if not os.path.isfile(pack_path) or not os.path.isfile(sig_path):
-            raise ValueError("content pack missing openflash-pack.json / .sig")
-        pack_bytes = Path(pack_path).read_bytes()
-        signature = Path(sig_path).read_text(encoding="utf-8").strip()
-        pack = verify_content_pack(pack_bytes, signature)
-        if str(pack.get("version") or "") != version:
-            raise ValueError("content pack version mismatch")
+    if platform not in (PLATFORM_WINDOWS, PLATFORM_ANDROID):
+        raise ValueError("invalid platform")
+    base = Path(content_root(root))
+    base.mkdir(parents=True, exist_ok=True)
+    packs = Path(openflash_root(root), "tmp")
+    packs.mkdir(parents=True, exist_ok=True)
+    with _INSTALL_LOCK, tempfile.TemporaryDirectory(prefix="pack-", dir=packs) as work:
+        current = current_pointer(root)
+        previous = current.get("version", "")
+        dest = base / version
+        if previous == version:
+            if current.get("sha256") and current["sha256"] != sha:
+                raise ValueError("同一版本的内容包摘要发生变化，保留原安装")
+            try:
+                _validate_tree(dest, version, current.get("pack_sha256"))
+            except (OSError, ValueError, TypeError, RecursionError):
+                pass  # Verify the entire download before attempting repair.
+            else:
+                return {"version": version, "changed": False, "activated": False}
+        archive = Path(work, "content.zip")
+        staging = Path(work, "tree")
+        _download_to(url, str(archive), max_bytes=_MAX_PACK_BYTES)
+        if _sha256_file(str(archive)) != sha:
+            raise ValueError("content pack sha256 mismatch")
+        with zipfile.ZipFile(archive) as zf:
+            _safe_zip_extract(zf, str(staging))
+        pack, digest = _validate_tree(staging, version, info.get("pack_sha256"))
+        if bundled_rules_are_newer(pack):
+            raise ValueError("自动内容包早于内置固件规则，已保留当前版本")
         min_core = pack.get("min_core") or {}
         required = min_core.get(platform) if isinstance(min_core, dict) else str(min_core or "")
         if required and not version_ge(core_version, str(required)):
             raise ValueError(f"content pack requires core >= {required}, current {core_version}")
-        files = pack.get("files") or {}
-        if not isinstance(files, dict) or not files:
-            raise ValueError("content pack files map missing")
-        for rel, expect in files.items():
-            target = os.path.join(staging, rel.replace("/", os.sep))
-            if not os.path.isfile(target):
-                raise ValueError("content pack missing file: %s" % rel)
-            if _sha256_file(target) != str(expect).lower():
-                raise ValueError("content pack file hash mismatch: %s" % rel)
-        if not os.path.isfile(os.path.join(staging, "keypatch", "common.py")):
-            raise ValueError("content pack missing keypatch/common.py")
-        dest = os.path.join(base, version)
-        if os.path.isdir(dest):
-            shutil.rmtree(dest, ignore_errors=True)
-        os.replace(staging, dest)
-        previous = current.get("version") if current else ""
-        pointer = {
-            "version": version,
-            "sha256": sha,
-            "pack_sha256": _sha256_bytes(pack_bytes),
-            "installed_at": _now_iso(),
-            "commit": pack.get("commit", ""),
-            "previous": previous,
-        }
-        _write_json_atomic(os.path.join(base, "current.json"), pointer)
-        # 保留最近 3 个内容包目录
+        if _is_link(dest):
+            raise ValueError("content directory is a link")
+        if dest.exists():
+            # A rollback can reuse identical installed bytes, never replace an unrelated directory.
+            try:
+                _validate_tree(dest, version, digest)
+            except (OSError, ValueError, TypeError, RecursionError):
+                _repair_content(base, dest, staging, digest, current, sha)
+        else:
+            os.replace(staging, dest)
+        if previous == version:
+            previous = current.get("previous", "")
+        pointer = {"version": version, "sha256": sha, "pack_sha256": digest,
+                   "installed_at": _now_iso(), "commit": pack.get("commit", ""), "previous": previous}
+        _write_json_atomic(str(base / "current.json"), pointer)
+        # Keep the current, previous and running packs. Only prune verified app-owned packs.
         try:
-            dirs = [d for d in os.listdir(base) if os.path.isdir(os.path.join(base, d))]
-            dirs.sort(key=lambda d: os.path.getmtime(os.path.join(base, d)), reverse=True)
-            for old in dirs[3:]:
-                if old != version:
-                    shutil.rmtree(os.path.join(base, old), ignore_errors=True)
-        except Exception:
+            keep = {version, previous, os.path.basename(os.environ.get("OPENFLASH_ACTIVE_CONTENT", ""))}
+            managed = [d for d in base.iterdir() if d.is_dir() and not _is_link(d)
+                       and _valid_version(d.name) and (d / "openflash-pack.sig").is_file()]
+            managed.sort(key=lambda d: d.stat().st_mtime_ns, reverse=True)
+            for old in managed[3:]:
+                if old.name not in keep:
+                    _validate_tree(old, old.name)
+                    shutil.rmtree(old)
+        except (OSError, ValueError, TypeError):
             pass
-        return {
-            "version": version,
-            "changed": True,
-            "activated": False,
-            "requires_restart": True,
-            "notes": pack.get("notes", ""),
-            "commit": pack.get("commit", ""),
-            "previous": previous,
-        }
-    finally:
-        shutil.rmtree(staging, ignore_errors=True)
-        try:
-            os.remove(tmp_zip)
-        except OSError:
-            pass
+        return {"version": version, "changed": True, "activated": False, "requires_restart": True,
+                "notes": pack.get("notes", ""), "commit": pack.get("commit", ""), "previous": previous}
 
 
-# --------------------------------------------------------------------------- #
-# Core 更新下载
-# --------------------------------------------------------------------------- #
 def download_core_update(platform: str, core_version: str, channel: str = CHANNEL,
                          root: str | None = None, progress: Any = None) -> dict[str, Any]:
     info = check_updates(platform, core_version, channel=channel, root=root)
@@ -445,31 +619,37 @@ def download_core_update(platform: str, core_version: str, channel: str = CHANNE
     core_json_url = core.get("manifest_url") or ""
     if not core_json_url:
         raise ValueError("core manifest_url missing")
-    cj = _request_json(core_json_url, timeout=15)
+    cj = _request_json(core_json_url, timeout=_SERVICE_TIMEOUT)
     sig = str(cj.get("signature") or "")
     core_meta = cj.get("core") or {}
-    if sig:
-        # 签名覆盖去掉 signature 字段后的规范化 JSON
-        unsigned = dict(cj)
-        unsigned.pop("signature", None)
-        canonical = json.dumps(unsigned, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-        if not verify_signature(canonical, sig):
-            raise ValueError("core manifest signature invalid")
+    unsigned = dict(cj)
+    unsigned.pop("signature", None)
+    canonical = json.dumps(unsigned, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    if not sig or not verify_signature(canonical, sig):
+        raise ValueError("core manifest signature invalid")
+    if (cj.get("schema") != 1 or cj.get("platform") != platform or not isinstance(core_meta, dict)
+            or core_meta.get("version") != upd.get("version")
+            or any(core.get(k) is not None and core[k] != core_meta.get(k)
+                   for k in ("sha256", "filename", "version_code", "size"))):
+        raise ValueError("core manifest does not match update")
     url = str(core_meta.get("url") or "")
     sha = str(core_meta.get("sha256") or "").lower()
-    filename = os.path.basename(str(core_meta.get("filename") or "OpenFlashStudio-update.bin"))
-    if not url or not sha:
+    filename = str(core_meta.get("filename") or "")
+    suffix = {"windows": ".exe", "android": ".apk"}.get(platform)
+    size = core_meta.get("size")
+    if (not url or not re.fullmatch(r"[0-9a-f]{64}", sha) or not suffix
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{2,120}", filename)
+            or not filename.lower().endswith(suffix) or type(size) is not int or not 0 < size <= 256 * 1024 * 1024):
         raise ValueError("core metadata incomplete")
     updates = os.path.join(openflash_root(root), "updates")
     os.makedirs(updates, exist_ok=True)
     dest = os.path.join(updates, filename)
-    _download_to(url, dest, max_bytes=256 * 1024 * 1024, progress=progress)
-    if _sha256_file(dest) != sha:
-        try:
-            os.remove(dest)
-        except OSError:
-            pass
-        raise ValueError("core file sha256 mismatch")
+    with tempfile.TemporaryDirectory(prefix="download-", dir=updates) as tmp:
+        candidate = os.path.join(tmp, filename)
+        _download_to(url, candidate, max_bytes=size, progress=progress)
+        if os.path.getsize(candidate) != size or _sha256_file(candidate) != sha:
+            raise ValueError("core file sha256 mismatch")
+        os.replace(candidate, dest)
     return {"available": True, "version": core_meta.get("version"), "path": dest, "filename": filename,
             "sha256": sha, "version_code": core_meta.get("version_code")}
 
@@ -511,6 +691,107 @@ def _main(argv: list[str] | None = None) -> int:
         return 0
     ap.print_help()
     return 1
+
+
+class AccessUnavailable(ValueError):
+    """The server could not confirm access. Keep the prior local receipt intact."""
+
+
+_ACCESS_WRITE_LOCK = threading.Lock()
+_DEFAULT_GROUP = "546820728"
+
+
+def access_file(root=None):
+    return os.path.join(openflash_root(root), "access.json")
+
+
+def _access_request(route, body):
+    req = urllib.request.Request(
+        UPDATE_BASE + "/api/v1/access/" + route, data=json.dumps(body).encode(),
+        headers={"User-Agent": _UA, "Content-Type": "application/json", "Cache-Control": "no-store"},
+    )
+    try:
+        with _open_response(req, _SERVICE_TIMEOUT) as resp:
+            raw = resp.read(8193)
+            if len(raw) > 8192:
+                raise ValueError("oversize response")
+            data = json.loads(raw)
+    except urllib.error.HTTPError as exc:
+        if exc.code == 403 and route == "verify":
+            raise ValueError("授权码不正确、已过期或新授权已关闭") from exc
+        if exc.code == 429:
+            raise AccessUnavailable("验证过于频繁，请稍后再试") from exc
+        raise AccessUnavailable("授权服务暂不可用，请稍后重试") from exc
+    except (OSError, http.client.HTTPException, ValueError, RecursionError) as exc:
+        raise AccessUnavailable("无法连接授权服务，请联网重试") from exc
+    if not isinstance(data, dict) or data.get("ok") is not True:
+        raise AccessUnavailable("无效的授权响应")
+    return data
+
+
+def _valid_receipt(item, platform):
+    if not isinstance(item, dict) or item.get("platform") != platform:
+        return False
+    token, client_id, epoch = item.get("token"), item.get("client_id"), item.get("epoch")
+    return (type(epoch) is int and epoch > 0 and isinstance(token, str) and len(token) == 64
+            and all(c in "0123456789abcdef" for c in token)
+            and isinstance(client_id, str) and 1 <= len(client_id) <= 128 and client_id.isprintable()
+            and client_id.strip() == client_id)
+
+
+def _checked_access(item, platform):
+    if item:
+        data = _access_request("check", {"token": item["token"], "platform": platform,
+                                         "client_id": item["client_id"]})
+    else:
+        data = _request_json(UPDATE_BASE + "/api/v1/access/status", timeout=_SERVICE_TIMEOUT)
+    if (not isinstance(data, dict) or data.get("ok") is not True
+            or type(data.get("open")) is not bool or type(data.get("epoch")) is not int
+            or (item and type(data.get("authorized")) is not bool)):
+        raise AccessUnavailable("无效的授权响应")
+    allowed = bool(item and data.get("authorized") is True and data["epoch"] == item["epoch"])
+    return {"ok": True, "authorized": allowed, "open": data["open"],
+            "qq_group": data.get("qq_group") or _DEFAULT_GROUP, "epoch": data["epoch"]}
+
+
+def access_status(root=None, platform="windows"):
+    item = _read_json(access_file(root), {})
+    try:
+        return _checked_access(item if _valid_receipt(item, platform) else None, platform)
+    except (ValueError, OSError, http.client.HTTPException, RecursionError):
+        return {"ok": True, "authorized": False, "unavailable": True, "qq_group": _DEFAULT_GROUP,
+                "message": "暂时无法确认授权，请联网重试"}
+
+
+def access_allowed(root=None, platform="windows", *, raise_unavailable=False):
+    item = _read_json(access_file(root), {})
+    if not _valid_receipt(item, platform):
+        return False
+    try:
+        return _checked_access(item, platform)["authorized"]
+    except (ValueError, OSError, RecursionError) as exc:
+        if raise_unavailable:
+            raise AccessUnavailable("暂时无法确认授权，请联网重试") from exc
+        return False
+
+
+def authorize_access(code, platform="windows", root=None):
+    import secrets
+    if not isinstance(code, str) or not code.strip() or len(code) > 64:
+        raise ValueError("请输入有效授权码")
+    if platform not in ("windows", "android"):
+        raise ValueError("不支持的客户端平台")
+    # Serialize verification and publication so a slow reply cannot replace a newer receipt.
+    with _ACCESS_WRITE_LOCK:
+        client_id = secrets.token_hex(16)
+        data = _access_request("verify", {"code": code.strip(), "platform": platform, "client_id": client_id})
+        if not _valid_receipt(data, platform) or data["client_id"] != client_id:
+            raise AccessUnavailable("授权响应与客户端不匹配")
+        try:
+            _write_json_atomic(access_file(root), {k: data[k] for k in ("token", "epoch", "client_id", "platform")})
+        except OSError as exc:
+            raise AccessUnavailable("授权凭据保存失败，请检查数据目录的可写权限") from exc
+        return data
 
 
 if __name__ == "__main__":

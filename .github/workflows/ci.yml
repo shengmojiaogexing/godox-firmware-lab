@@ -20,6 +20,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
+          pip install fastapi uvicorn cryptography
 
       - name: Syntax check (engine + flasher + studio)
         run: |
@@ -32,7 +33,9 @@ jobs:
           node --check studio/static/openflash-update.js
 
       - name: Update center manual release retention
-        run: python openflash_server/test_github_sync.py -v
+        run: |
+          python openflash_server/test_github_sync.py -v
+          python -m unittest openflash_server.test_access openflash_server.test_access_http openflash_server.test_release_store openflash_server.test_signed_updates studio.tests.test_update_cli studio.tests.test_mobile_matrix -v
 
       - name: Device registry
         run: python keypatch/keypatch.py list
@@ -56,7 +59,9 @@ jobs:
 
       - name: HSS, Direct EV, power sliders and All-Shoot
         run: |
+          python keypatch/verify_x3_usb_trigger.py
           python keypatch/verify_hss.py -v
+          python keypatch/verify_v860ii_ttl.py -v
           python keypatch/verify_direct_ev.py -v
           python keypatch/verify_touch_power.py -v
           python keypatch/verify_shoot_trigger.py -v
@@ -76,6 +81,13 @@ jobs:
         run: |
           python flasher/tests/test_flasher.py -v
           python -m unittest flasher.tests.test_g3_pipeline -v
+          python -m unittest flasher.tests.test_virtual_matrix -v
+
+      - name: BLE bridge and virtual radio
+        run: |
+          python ble_bridge/tests/test_e2e.py -v
+          python research/x3pro_gc150/verify.py
+          python research/x3pro_gc150/verify_c.py
 
       - name: Official firmware source regressions
         run: python -m unittest studio.tests.test_fw_fetcher_sources -v
@@ -92,7 +104,7 @@ jobs:
 
       - name: Studio simulator API tests (firmware-free subset)
         # 完整 test_sim_api.py 需要原版固件做 Unicorn 整机仿真（CI 不随附原版固件）；
-        # 这里先跑不依赖固件样本的模拟器核心用例，完整 16 项请在本地放入镜像后执行。
+        # 这里先跑不依赖固件样本的模拟器核心用例，完整测试请在本地放入镜像后执行。
         run: python studio/tests/test_sim_api.py -v SimRadioModeTest SimLazyInitTest
 
       - name: Studio front-end syntax & probes
@@ -101,6 +113,11 @@ jobs:
           node studio/tests/probe_min_power_ui.mjs
           node studio/tests/probe_ar_file.mjs
           node studio/tests/probe_usb_reliability.mjs
+          node studio/tests/probe_runtime_access.mjs
+          node studio/tests/probe_batch_export.mjs
+          node studio/tests/probe_direct_options.mjs
+          node studio/tests/probe_preset_option.mjs
+          node studio/tests/probe_x3_series_consistency.mjs
 
       - name: Studio front-end smoke (server + static)
         run: |

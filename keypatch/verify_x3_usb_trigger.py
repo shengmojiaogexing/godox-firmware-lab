@@ -31,9 +31,9 @@ from unicorn.arm_const import (
 )
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(REPO_ROOT))
+sys.path.insert(0, str(REPO_ROOT / "keypatch"))
 
-from keypatch.x3_usb_trigger import (
+from x3_usb_trigger import (
     APP_BASE, INJ_BASE, USB_CMD_RAM, ORIG_RX_FLAG_RAM,
     SPECS, apply_patch, build_usb_packet,
 )
@@ -227,14 +227,17 @@ def verify_model(model: str) -> tuple[int, int]:
 
 def verify_combo_with_keypatch() -> tuple[int, int]:
     """验证 keypatch (x3c) 默认已集成 usb_trigger=True 且 Unicorn 执行通过。"""
-    from keypatch.devices import x3c as kp_x3c
     fw_path = REPO_ROOT / SPECS["x3c"].fw_relpath
+    if not fw_path.is_file():
+        print("[SKIP] x3c+keypatch: missing stock image")
+        return 0, 0
+    from devices import x3c as kp_x3c
     raw = fw_path.read_bytes()
     res = kp_x3c.apply(raw, key=0xD798)
     combo = res[0] if isinstance(res, tuple) else res
     # Verify keypatch's own verify() passes with usb_trigger=True
     v_res = kp_x3c.verify(combo, key=0xD798)
-    kp_ok = all(ok for ok, _ in v_res)
+    kp_ok = bool(v_res) and all(ok for ok, _ in v_res)
     # Run FIRE test on combo image
     spec = SPECS["x3c"]
     pkt = build_usb_packet(0x01, 0x01, 0, 0, seq=9)
@@ -246,7 +249,7 @@ def verify_combo_with_keypatch() -> tuple[int, int]:
         and calls == [("orig_main", 0, 0, 0), ("send_short", 0x09, 0, 0)]
         and pend_after == 0
     )
-    print(f"[{'PASS' if ok else 'FAIL'}] x3c+keypatch integrated: verify={len(v_res)}/{len(v_res)} PASS, USB FIRE OK")
+    print(f"[{'PASS' if ok else 'FAIL'}] x3c+keypatch integrated: verify={sum(bool(v) for v, _ in v_res)}/{len(v_res)}, USB FIRE and verification={'OK' if ok else 'FAILED'}")
     return (1 if ok else 0), 1
 
 
@@ -259,7 +262,10 @@ def main() -> int:
     p, n = verify_combo_with_keypatch()
     total_p += p
     total_n += n
-    print(f"\n=== X3 USB Trigger Verification Summary: {total_p}/{total_n} PASS ===")
+    if not total_n:
+        print("[SKIP] no X3 stock images, no firmware checks executed")
+        return 0
+    print(f"\n=== X3 USB Trigger Verification Summary: {total_p}/{total_n} passed ===")
     return 0 if total_p == total_n else 1
 
 

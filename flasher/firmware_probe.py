@@ -35,6 +35,9 @@ except ImportError:
 
 # G3 V2.0 容器尾部 8 字节魔数（USB 通信与容器格式互操作实证）
 G3_CONTAINER_MAGIC = bytes.fromhex("AA55669977882233")
+G3_MIN_IMAGE_BYTES = 1024  # Match the mobile preflight for a raw image and the body of a V2 container.
+MAX_IMAGE_BYTES = 16 * 1024 * 1024
+MAX_ARCHIVE_BYTES = 64 * 1024 * 1024
 
 # G1 arch_flag -> 目标 Atmel XMEGA 芯片与 VID/PID（DFU 协议实测对照）
 G1_ARCH_MAP: dict[int, dict[str, Any]] = {
@@ -174,6 +177,8 @@ def unpack_g3_v2_container(data: bytes | bytearray) -> dict[str, Any] | None:
         name = name_bytes.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise ValueError(f"G3 V2.0 容器嵌入文件名不是合法 UTF-8: {exc}") from exc
+    if not name.strip() or not name.isprintable():
+        raise ValueError("G3 V2.0 容器嵌入文件名无效")
 
     return {
         "payload": payload,
@@ -190,7 +195,7 @@ def pack_g3_v2_container(payload: bytes | bytearray, name: str) -> bytes:
     if not body:
         raise ValueError("G3 V2.0 容器的固件内容不能为空")
     name_bytes = name.encode("utf-8")
-    if not (1 <= len(name_bytes) <= 0xFFFF):
+    if not (1 <= len(name_bytes) <= 0xFFFF) or not name.strip() or not name.isprintable():
         raise ValueError("容器文件名长度必须在 1..65535 字节之间")
     md5 = hashlib.md5(body).digest()
     return body + md5 + name_bytes + struct.pack("<H", len(name_bytes)) + G3_CONTAINER_MAGIC
@@ -213,6 +218,18 @@ def _arm_vector_info(payload: bytes) -> tuple[int | None, int | None, int | None
     # 典型 Flash Reset_Handler: 0x08000000..0x08400000（Thumb 模式 bit0 == 1）
     reset_ok = (0x08000000 <= reset <= 0x08400000) and (reset & 1) == 1
     return (reset & ~0x3FF) if sp_ok and reset_ok else None, sp, reset
+
+
+def _g3_image_errors(payload: bytes, sp: int | None, vector_ok: bool) -> list[str]:
+    if len(payload) < G3_MIN_IMAGE_BYTES:
+        return [f"G3 固件体积过小（{len(payload)} 字节），请检查文件是否完整"]
+    if payload.count(payload[:1]) == len(payload):
+        return ["G3 固件内容为单一填充值"]
+    if not vector_ok and sp == 0x20270000:
+        return ["X3 Pro 向量表或入口地址异常，请检查镜像是否完整"]
+    if not vector_ok and not payload.strip(bytes(range(32, 127)) + b"\r\n\t"):
+        return ["所选文件为文本，不能作为 G3 固件刷写"]
+    return []
 
 
 def _guess_model_from_filename(filename: str) -> str:
@@ -247,6 +264,8 @@ def _extract_from_zip(raw: bytes, zip_name: str) -> tuple[bytes, str, str]:
         if len(candidates) != 1:
             raise ValueError(f"压缩包 {zip_name} 包含 {len(candidates)} 个固件文件，请解压后按机型、卡口和硬件版本选择单个文件")
         member, basename = candidates[0]
+        if member.file_size > MAX_IMAGE_BYTES:
+            raise ValueError("ZIP 中的固件解压后超过 16 MB 上限")
         return zf.read(member), basename, member.filename
 
 
@@ -260,6 +279,8 @@ def inspect_firmware(
         p = Path(source)
         if not p.is_file():
             raise FileNotFoundError(f"固件文件不存在: {p}")
+        if p.stat().st_size > MAX_ARCHIVE_BYTES:
+            raise ValueError("固件文件超过 64 MiB 上限")
         raw = p.read_bytes()
         fname = filename or p.name
     elif isinstance(source, (bytes, bytearray)):
@@ -270,6 +291,8 @@ def inspect_firmware(
 
     from_zip = False
     zip_member = ""
+    if len(raw) > MAX_ARCHIVE_BYTES:
+        raise ValueError("固件文件超过 64 MiB 上限")
     if raw.startswith((b"PK\x03\x04", b"PK\x05\x06")) or Path(fname).suffix.lower() == ".zip":
         try:
             raw, fname, zip_member = _extract_from_zip(raw, fname)
@@ -279,6 +302,8 @@ def inspect_firmware(
 
     ext = Path(fname).suffix.lower()
     file_size = len(raw)
+    if file_size > MAX_IMAGE_BYTES:
+        raise ValueError("解包后固件超过 16 MiB 上限")
     sha256 = hashlib.sha256(raw).hexdigest()
     md5 = hashlib.md5(raw).hexdigest()
 
@@ -412,6 +437,7 @@ def inspect_firmware(
         assert cinfo is not None
         base, sp, reset = _arm_vector_info(cinfo["payload"])
         vec_ok = base is not None
+        errors = _g3_image_errors(cinfo["payload"], sp, vec_ok)
         warnings = []
         if not vec_ok:
             warnings.append("容器 payload 头部非标准 Cortex-M 向量表（部分加密/自定义引导机型属正常现象）")
@@ -423,7 +449,8 @@ def inspect_firmware(
             payload_size=cinfo["payload_size"],
             sha256=sha256,
             md5=cinfo["md5"],
-            valid=True,
+            valid=not errors,
+            errors=errors,
             warnings=warnings,
             model_hint=_guess_model_from_filename(cinfo["name"]),
             expected_vid=0x0483,
@@ -445,12 +472,9 @@ def inspect_firmware(
     base, sp, reset = _arm_vector_info(raw)
     vec_ok = base is not None
     warnings = []
-    errors = []
-    valid = True
-    if file_size == 0:
-        valid = False
-        errors.append("固件文件为空（0 字节）")
-    elif file_size > 4 * 1024 * 1024:
+    errors = _g3_image_errors(raw, sp, vec_ok)
+    valid = not errors
+    if file_size > 4 * 1024 * 1024:
         warnings.append(f"文件体积较大（{file_size} 字节），请确认是否为神牛固件")
     if not vec_ok:
         warnings.append(

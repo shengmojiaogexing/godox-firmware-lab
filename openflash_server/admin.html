@@ -52,6 +52,7 @@ pre{white-space:pre-wrap;word-break:break-word;background:#0a1017;border:1px sol
     <section id="tab-overview">
       <div class="card"><div class="grid" id="statGrid"></div></div>
       <div class="card"><div class="row" style="justify-content:space-between"><b>当前状态</b><button class="btn sm" onclick="refresh()">刷新</button></div><div id="overviewNote" class="muted" style="margin-top:10px"></div></div>
+      <div class="card adminOnly hidden"><div class="row" style="justify-content:space-between"><b>软件运行授权</b><span id="accessState" class="tag">未加载</span></div><p class="muted">此处只管理软件授权，不改变 GitHub 仓库可见性。安装包由 OpenFlash-Releases 定期开放，下载无需群码。关闭新授权不影响已授权用户；重新开放会生成新码，旧授权失效。新码只显示一次，请及时保存。</p><div class="row"><input id="accessGroup" value="546820728" class="grow" placeholder="QQ 群号"><button class="btn" id="accessRotate" disabled onclick="changeAccess(true)">开放并换码</button><button class="btn" id="accessClose" disabled onclick="changeAccess(false)">关闭新授权</button></div><pre id="accessCode" aria-live="polite" class="hidden"></pre><button id="accessHide" class="btn sm hidden" onclick="clearAccessCode()">已保存，隐藏授权码</button></div>
     </section>
 
     <section id="tab-ann" class="hidden">
@@ -135,13 +136,58 @@ const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function toast(msg,kind='ok'){const t=$('toast');t.textContent=msg;t.className='toast '+kind;t.style.display='block';clearTimeout(toast._t);toast._t=setTimeout(()=>t.style.display='none',5000);}
 async function api(path,opts={}){const r=await fetch('/openflash'+path,{credentials:'same-origin',...opts});let d={};try{d=await r.json()}catch(e){}if(r.status===401){showLogin();throw new Error(d.detail||'请先登录')}if(!r.ok)throw new Error(d.detail||('HTTP '+r.status));return d;}
-function showLogin(){$('loginView').classList.remove('hidden');$('appView').classList.add('hidden');$('who').textContent='未登录';$('logoutBtn').classList.add('hidden');}
-function showApp(u){USER=u;$('loginView').classList.add('hidden');$('appView').classList.remove('hidden');$('who').textContent=(u.display_name||u.username)+' · '+(u.role==='admin'?'管理员':'更新者');$('who').className='pill ok';$('logoutBtn').classList.remove('hidden');document.querySelectorAll('.adminOnly').forEach(el=>el.classList.toggle('hidden',u.role!=='admin'));}
+let accessBusy=false, shownEpoch=null, refreshSequence=0;
+function clearAccessCode(){shownEpoch=null;$('accessHide').classList.add('hidden');$('accessCode').textContent='';$('accessCode').classList.add('hidden');}
+function showLogin(){++refreshSequence;STATE=null;USER=null;$('loginPass').value='';clearAccessCode();$('loginView').classList.remove('hidden');$('appView').classList.add('hidden');$('who').textContent='未登录';$('logoutBtn').classList.add('hidden');}
+function showApp(u){clearAccessCode();$('loginPass').value='';USER=u;$('loginView').classList.add('hidden');$('appView').classList.remove('hidden');$('who').textContent=(u.display_name||u.username)+' · '+(u.role==='admin'?'管理员':'更新者');$('who').className='pill ok';$('logoutBtn').classList.remove('hidden');document.querySelectorAll('.adminOnly').forEach(el=>el.classList.toggle('hidden',u.role!=='admin'));}
 async function login(){try{const r=await api('/api/admin/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:$('loginUser').value.trim(),password:$('loginPass').value})});showApp(r.user);await refresh();}catch(e){$('loginMsg').textContent=e.message;}}
 async function logout(){try{await api('/api/admin/logout',{method:'POST'})}catch(e){}USER=null;showLogin();}
-function showTab(name){document.querySelectorAll('#tabs .tab').forEach(b=>b.classList.toggle('on',b.dataset.tab===name));document.querySelectorAll('#appView section').forEach(s=>s.classList.toggle('hidden',s.id!=='tab-'+name));}
-async function refresh(){try{const d=await api('/api/admin/overview');STATE=d;if(!USER&&d.user)showApp(d.user);renderOverview();renderAnn();renderContent();renderCore();renderUsers();renderSync();renderAudit();if(!d.user)showLogin();}catch(e){if(!/登录/.test(e.message))toast(e.message,'err');}}
-function renderOverview(){const d=STATE;const cur=d.content.find(c=>c.current);const cc={windows:(d.core.windows||[]).find(c=>c.current),android:(d.core.android||[]).find(c=>c.current)};const s=d.sync||{};const g=(label,val)=>`<div class="stat"><div class="label">${esc(label)}</div><b>${esc(val||'-')}</b></div>`;$('statGrid').innerHTML=g('当前内容包',cur?cur.version:'未发布')+g('Windows Core',cc.windows?cc.windows.version:'未发布')+g('Android Core',cc.android?cc.android.version+' / '+cc.android.version_code:'未发布')+g('更新者账号',(d.users||[]).length)+g('最近同步',s.github_last_sync_at||'从未')+g('同步结果',s.github_last_result||'-')+g('最新提交',(s.github_last_sha||'-').slice(0,10))+g('内容最低 Core',Object.entries(d.limits.min_core).map(([k,v])=>k+' '+v).join(' / '));$('overviewNote').textContent=(s.github_last_error?('最近错误：'+s.github_last_error):'运行正常；客户端将在启动时检查 manifest、自动安装内容包并显示公告。');}
+function showTab(name){if(name!=='overview')clearAccessCode();document.querySelectorAll('#tabs .tab').forEach(b=>b.classList.toggle('on',b.dataset.tab===name));document.querySelectorAll('#appView section').forEach(s=>s.classList.toggle('hidden',s.id!=='tab-'+name));}
+async function refresh(){const seq=++refreshSequence;try{const d=await api('/api/admin/overview');if(seq!==refreshSequence)return;STATE=d;if(!USER&&d.user)showApp(d.user);renderOverview();renderAnn();renderContent();renderCore();renderUsers();renderSync();renderAudit();if(!d.user)showLogin();}catch(e){if(!/登录/.test(e.message))toast(e.message,'err');}}
+function renderAccessControls(){
+  const a=STATE?.access;
+  const disabled=accessBusy || USER?.role!=='admin' || !Number.isInteger(a?.epoch);
+  $('accessRotate').disabled=disabled;
+  $('accessClose').disabled=disabled || !a?.open;
+  $('accessGroup').disabled=disabled;
+  if(shownEpoch!==null && (!a?.open || shownEpoch!==a.epoch)) clearAccessCode();
+}
+async function changeAccess(rotate){
+  if(accessBusy || USER?.role!=='admin' || !STATE?.access) return;
+  const actor=USER;
+  const group=$('accessGroup').value.trim();
+  if(rotate && !/^[1-9][0-9]{4,11}$/.test(group)) return toast('请填写正确的 QQ 群号','err');
+  if(rotate && !confirm('将生成新码，所有已授权用户都需要重新验证。确定继续？')) return;
+  const body={expected_epoch:STATE.access.epoch};
+  if(rotate) Object.assign(body,{open:true,qq_group:group});
+  accessBusy=true;
+  renderAccessControls();
+  try{
+    const r=await api('/api/admin/access/'+(rotate?'rotate':'close'),{
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)
+    });
+    if(USER!==actor || !STATE) return;
+    clearAccessCode();
+    const {code,...status}=r;
+    STATE.access=status;
+    renderOverview();
+    if(rotate && code){
+      shownEpoch=r.epoch;
+      $('accessCode').textContent='本轮授权码 '+code;
+      $('accessCode').classList.remove('hidden');
+      $('accessHide').classList.remove('hidden');
+    }
+    toast(rotate?'授权码已轮换，请及时保存':'新授权已关闭，已授权用户仍可使用');
+  }catch(e){
+    toast(e.message,'err');
+  }finally{
+    if(USER===actor) await refresh();
+    accessBusy=false;
+    renderAccessControls();
+  }
+}
+window.addEventListener('pagehide', clearAccessCode);
+function renderOverview(){renderAccessControls();const d=STATE;const a=d.access||{};if($('accessState')){$('accessState').textContent=a.open?'开放 · 第 '+a.epoch+' 轮':(a.has_code?'关闭 · 已授权继续可用':'未开放 · 尚未生成授权码');$('accessState').className='tag '+(a.open?'on':'hot');}if($('accessGroup'))$('accessGroup').value=a.qq_group||'546820728';const cur=d.content.find(c=>c.current);const cc={windows:(d.core.windows||[]).find(c=>c.current),android:(d.core.android||[]).find(c=>c.current)};const s=d.sync||{};const g=(label,val)=>`<div class="stat"><div class="label">${esc(label)}</div><b>${esc(val||'-')}</b></div>`;$('statGrid').innerHTML=g('当前内容包',cur?cur.version:'未发布')+g('Windows Core',cc.windows?cc.windows.version:'未发布')+g('Android Core',cc.android?cc.android.version+' / '+cc.android.version_code:'未发布')+g('更新者账号',(d.users||[]).length)+g('最近同步',s.github_last_sync_at||'从未')+g('同步结果',s.github_last_result||'-')+g('最新提交',(s.github_last_sha||'-').slice(0,10))+g('内容最低 Core',Object.entries(d.limits.min_core).map(([k,v])=>k+' '+v).join(' / '));$('overviewNote').textContent=(s.github_last_error?('最近错误：'+s.github_last_error):'运行正常；客户端将在启动时检查 manifest、自动安装内容包并显示公告。');}
 function renderAnn(){const rows=(STATE.announcements||[]);$('annList').innerHTML=rows.length?rows.map(a=>`<div class="ann"><div><b>${esc(a.title)}</b> <span class="tag ${a.published?'on':'off'}">${a.published?'已发布':'草稿'}</span> ${a.pinned?'<span class="tag hot">置顶</span>':''} <span class="tag">${esc(a.severity)}</span><div class="meta">#${a.id} · ${esc(a.created_by||'-')} · ${esc(a.updated_at||'')}</div><div class="body">${esc((a.body||'').slice(0,300))}</div><div class="row" style="margin-top:6px"><button class="btn sm" onclick="editAnn(${a.id})">编辑</button><button class="btn sm danger" onclick="delAnn(${a.id})">删除</button></div></div></div>`).join(''):'<div class="muted">暂无公告</div>';}
 function resetAnnForm(){$('annId').value='';$('annTitle').value='';$('annBody').value='';$('annSeverity').value='info';$('annPlatform').value='';$('annPinned').checked=false;$('annPublished').checked=true;}
 function editAnn(id){const a=(STATE.announcements||[]).find(x=>x.id===id);if(!a)return;$('annId').value=a.id;$('annTitle').value=a.title||'';$('annBody').value=a.body||'';$('annSeverity').value=a.severity||'info';$('annPlatform').value=a.platform||'';$('annPinned').checked=!!a.pinned;$('annPublished').checked=!!a.published;showTab('ann');window.scrollTo(0,0);}
@@ -157,7 +203,7 @@ async function rollbackCore(p,v){if(!confirm('回滚 '+p+' 到 '+v+'？'))return
 function renderUsers(){if(!USER||USER.role!=='admin')return;$('userRows').innerHTML=(STATE.users||[]).map(u=>`<tr><td>${esc(u.username)}</td><td>${esc(u.display_name||'-')}</td><td>更新者</td><td>${u.disabled?'<span class="tag hot">已停用</span>':'<span class="tag on">正常</span>'}</td><td>${esc(u.created_at)}</td><td><button class="btn sm" onclick="resetUserPwd(${u.id})">重置密码</button> <button class="btn sm" onclick="toggleUser(${u.id},${u.disabled?0:1})">${u.disabled?'启用':'停用'}</button> <button class="btn sm danger" onclick="delUser(${u.id})">删除</button></td></tr>`).join('')||'<tr><td colspan="6" class="muted">暂无更新者账号</td></tr>';}
 async function createUser(){try{await api('/api/admin/users',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:$('uName').value.trim(),password:$('uPass').value,display_name:$('uDisplay').value.trim()})});toast('更新者已创建');$('uName').value='';$('uPass').value='';$('uDisplay').value='';await refresh();}catch(e){toast(e.message,'err');}}
 async function resetUserPwd(id){const p=prompt('新密码（至少 8 位）：');if(!p)return;try{await api('/api/admin/users/'+id,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:p})});toast('密码已重置');}catch(e){toast(e.message,'err');}}
-async function toggleUser(id,d){try{await api('/api/admin/users/'+id,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({disabled:d})});toast('已更新');await refresh();}catch(e){toast(e.message,'err');}}
+async function toggleUser(id,d){try{await api('/api/admin/users/'+id,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({disabled:Boolean(d)})});toast('已更新');await refresh();}catch(e){toast(e.message,'err');}}
 async function delUser(id){if(!confirm('删除该更新者账号？'))return;try{await api('/api/admin/users/'+id,{method:'DELETE'});toast('已删除');await refresh();}catch(e){toast(e.message,'err');}}
 function renderSync(){const s=STATE.sync||{};$('syncGrid').innerHTML=`<div class="stat"><div class="label">最近同步</div><b>${esc(s.github_last_sync_at||'从未')}</b></div><div class="stat"><div class="label">结果</div><b>${esc(s.github_last_result||'-')}</b></div><div class="stat"><div class="label">最近提交</div><b>${esc(s.github_last_sha||'-')}</b></div><div class="stat"><div class="label">发布内容包</div><b>${esc(s.github_last_version||'-')}</b></div>`;$('syncOut').textContent=s.github_last_error?('错误：'+s.github_last_error):'';}
 async function runSync(){const b=$('syncMsg');b.textContent='同步中（拉取/校验/签名/发布）...';try{const r=await api('/api/admin/sync/run',{method:'POST'});b.textContent='完成：'+(r.result.status||r.returncode);toast('同步完成：'+(r.result.status||''));$('syncOut').textContent=JSON.stringify(r.result,null,2);await refresh();}catch(e){b.textContent='';toast(e.message,'err');}}

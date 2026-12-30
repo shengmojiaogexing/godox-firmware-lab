@@ -4,7 +4,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-import github_sync as sync
+if __package__:
+    from . import github_sync as sync
+else:
+    import github_sync as sync
 
 
 store = sync.store
@@ -38,7 +41,7 @@ class SyncTests(unittest.TestCase):
             con.execute(
                 "INSERT OR REPLACE INTO content_releases"
                 "(version,filename,sha256,size,commit_sha,status,published_at) VALUES(?,?,?,?,?,?,?)",
-                (version, filename, "0" * 64, 4, commit, "ready", store.now_iso()),
+                (version, filename, store.sha256_bytes(b"test"), 4, commit, "ready", store.now_iso()),
             )
         return {"size": 4}
 
@@ -59,6 +62,13 @@ class SyncTests(unittest.TestCase):
         self.fetch.assert_not_called()
         self.build.assert_not_called()
         self.notice.assert_not_called()
+
+    def test_sync_lock_excludes_other_workers_and_releases_on_close(self):
+        with (self.root / "sync" / "sync.lock").open("a+b") as held:
+            self.assertTrue(sync._try_lock(held))
+            self.assertEqual(sync.sync_once()["status"], "locked")
+            self.lookup.assert_not_called()
+        self.assertEqual(sync.sync_once()["status"], "published")
 
     def test_no_commit_metadata_on_manual_upload(self):
         self.select_manual(commit="")
@@ -83,6 +93,12 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(sync.sync_once(force=True)["status"], "published")
         self.assertEqual(store.current_content()["commit_sha"], BASE)
         self.notice.assert_called_once()
+
+    def test_forced_sync_never_reuses_a_release_version(self):
+        self.assertEqual(sync.sync_once()["status"], "published")
+        first = store.current_content()["version"]
+        self.assertEqual(sync.sync_once(force=True)["status"], "published")
+        self.assertNotEqual(store.current_content()["version"], first)
 
     def test_initial_release_and_missing_history(self):
         store.set_github_state(github_last_version="missing")

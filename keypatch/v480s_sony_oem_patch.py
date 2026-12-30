@@ -73,7 +73,7 @@ for _p in (str(_REPO_ROOT), str(_KEYPATCH_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from flasher.firmware_probe import pack_g3_v2_container, unpack_g3_v2_container
+from container import build as pack_g3_v2_container, unpack as unpack_g3_v2_container
 from families import shoot_touch
 from families.cm4_v100 import (
     COL_AMBER,

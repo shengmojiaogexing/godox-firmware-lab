@@ -67,6 +67,11 @@ def saved_profile(spec, ar_on):
     return shoot_avr.flag(spec, ar_on) + 1
 
 
+def bss_end(spec, ar_on):
+    from . import v860ii_ttl
+    return saved_profile(spec, ar_on) + (2 if spec["id"] in v860ii_ttl.G1 else 1)
+
+
 def _direct(base, profile, saved):
     a = avr._AvrAsm(base)
     a.emit(avr._avr_cpi(24, 0x50))

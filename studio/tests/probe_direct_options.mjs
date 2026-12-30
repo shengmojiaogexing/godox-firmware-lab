@@ -60,6 +60,7 @@ const DEVICE_OPTIONS = {
 function makeHarness({ deviceOptions, unified, directKind = 'patch' }) {
   const sent = [];
   const state = {
+    access: {allowed: true},
     deviceOptions,
     flasher: {
       directKind,
