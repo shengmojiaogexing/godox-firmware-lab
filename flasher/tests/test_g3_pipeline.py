@@ -100,25 +100,20 @@ class ThreeReportPipelineTest(unittest.TestCase):
         replies.accept(0, 5, status)
         with self.assertRaises(G3ProtocolError):
             replies.accept(1, 5, bytes(57))
-        numbered = _BlockReplies(True, "iT32", None, False)
-        numbered.accept(0, 9, bytes(57))
-        numbered.accept(1, 9, (1).to_bytes(4, "big") + bytes(53))
+
+    def test_legacy_readback_ack_payload_is_not_block_sequence(self):
+        replies = _BlockReplies(False, "", None, False)
+        replies.accept(0, 5, bytes([0x20]) + bytes(56))
+        replies.accept(1, 5, bytes([0x46]) + bytes(56))
+        replies.accept(2, 5, b"LEGACY-STATUS".ljust(57, b"\x00"))
         with self.assertRaises(G3ProtocolError):
-            numbered.accept(2, 9, bytes(57))
+            replies.accept(3, 6, bytes(57))
 
-    def test_legacy_repeated_status_ack_does_not_look_like_block_zero_sequence(self):
-        replies = _BlockReplies(False, "", None, False)
-        status = b"LEGACY-STATUS".ljust(57, b"\x00")
-        replies.accept(0, 5, status)
-        replies.accept(1, 5, status)
-        replies.accept(2, 5, status)
-        self.assertTrue(replies.legacy_opaque)
-
-    def test_legacy_non_repeated_ack_still_checks_sequence(self):
-        replies = _BlockReplies(False, "", None, False)
-        replies.accept(0, 5, b"first".ljust(57, b"\x00"))
-        with self.assertRaisesRegex(G3ProtocolError, "序号不符"):
-            replies.accept(1, 5, b"second".ljust(57, b"\x00"))
+    def test_v2_readback_ack_payload_is_not_block_sequence(self):
+        replies = _BlockReplies(True, "iT32", None, False)
+        replies.accept(0, 9, bytes(57))
+        replies.accept(1, 9, b"readback" + bytes(49))
+        replies.accept(2, 9, bytes([0x46]) + bytes(56))
 
 
 if __name__ == "__main__":
