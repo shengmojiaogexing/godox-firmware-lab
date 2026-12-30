@@ -268,7 +268,7 @@ class Session:
 
         rec = self.record
         row = next((r for r in rows if r["id"] == self.device), None)
-        if not row or rec["stock"] != row["original_sha256"]:
+        if not row or rec["stock"] not in row.get("stock_digests", [row["original_sha256"]]):
             raise Halt("source_changed")
         stock = self.path / rec["recovery"]
         if stock.parent != self.path or stock.is_symlink() or not stock.is_file():

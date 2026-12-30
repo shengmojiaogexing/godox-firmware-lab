@@ -3,6 +3,23 @@
 > r7 新增：README 自动拉取页、G1 驱动一键安装（V860II / G1）、重启启动环境修复；r6 新增：EXE 安装版 / 客户端自动更新 / 固件内容包 / 服务器更新公告 / 管理员与更新者角色 / GitHub 自动同步。
 > 服务地址：`https://studio.zero-ai.cloud/openflash/`（控制台入口：`https://studio.zero-ai.cloud/openflash/admin`，中控台侧栏「OpenFlash 更新中心」；`zero-ai.cloud/openflash/admin` 与 `www.zero-ai.cloud/openflash/admin` 也会 302 跳转到 studio 域名）。
 
+## 🔐 软件运行授权与安装包开放
+
+> [!IMPORTANT]
+> 源码仓 `godox-firmware-lab` 长期提供研究资料和构建源码。[OpenFlash-Releases](https://github.com/shengmojiaogexing/OpenFlash-Releases) 独立管理成品下载。**后台的授权按钮不改变 GitHub 仓库可见性，也不会发布安装包或内容包。**
+
+管理员进入「概览 → 软件运行授权」核对 QQ 群号。开放新一轮时才点「开放并换码」，确认后保存仅显示一次的群码，通过群公告分发，不要写进源码、发布清单、截图或日志。
+
+| 操作 | 新用户 | 当轮已授权客户端 |
+| --- | --- | --- |
+| 开放并换码 | 可联网验证新码 | 旧授权失效，须重新验证 |
+| 关闭新授权 | 暂停验证新用户 | 保持有效，仍须联网核对轮次 |
+| 仅更新程序、重启服务 | 不改变开关 | 保留原数据库与服务端配置时，轮次不变 |
+
+客户端接口为 `GET /openflash/api/v1/access/status`、`POST /openflash/api/v1/access/verify` 和 `POST /openflash/api/v1/access/check`。管理操作仅限管理员。客户端的群码不是灯具配对 KEY。
+
+---
+
 ## 一、为什么要分 Core 与 Content
 
 | 层 | 内容 | 更新方式 |
@@ -45,7 +62,7 @@
 4. RSA-2048 签名；打包 zip；
 5. 按勾选立即发布或等待「设为当前」。
 
-版本格式建议 `YYYY.MM.DD-<短提交>`；相同版本可重新上传覆盖（会重新签名）。
+版本格式建议 `YYYY.MM.DD-<短提交>`；内容有变化须使用新版本号，不要覆盖已发布的同版本文件。
 
 ### 3. 固件内容包（GitHub 自动同步）
 - 服务器 `openflash-github-sync.timer` **每 10 分钟**拉取 `main`（持久浅克隆 + git fetch；网络失败自动重试，必要时重建克隆）。
@@ -67,7 +84,7 @@
 - 顶栏「使用说明」→ `/readme` 自动拉取并渲染最新 README；
 - 启动/运行期间：Studio 右下角「更新」；自动检查 manifest → 自动下载/验签/安装内容包（提示重启生效）→ 展示未读公告 → 若有 Core 更新，提示「下载并安装」。
 - 安装 Core：下载安装器 → 校验签名/SHA → 静默安装 → 自动重启新版本。
-- 当前对外仅分发按用户安装版；便携构建只保留用于开发/应急，不再在官网或 GitHub Release 提供。
+- 对外安装文件以独立子仓当轮清单为准；便携版可供预览或应急。主项目只保留自行打包所需的代码与资料。
 - 安装脚本：`installer/OpenFlashStudio.iss`；构建：`ISCC.exe installer\OpenFlashStudio.iss`。
 
 ### APK（Android v4.4.0）

@@ -144,10 +144,10 @@ class AndroidFlashHidTransport(
         val outEp = epOut
         if (outEp != null) {
             val sent = conn.bulkTransfer(outEp, payload64, payload64.size, 3000)
-            if (sent < 0) throw FlashTransportError("USB HID 写入失败 (rc=$sent)")
+            if (sent != payload64.size) throw FlashTransportError("USB HID 写入失败 (rc=$sent)")
         } else {
             val rc = conn.controlTransfer(0x21, 0x09, 0x0200, iface.id, payload64, payload64.size, 3000)
-            if (rc < 0) throw FlashTransportError("USB HID SET_REPORT 失败 (rc=$rc)")
+            if (rc != payload64.size) throw FlashTransportError("USB HID SET_REPORT 失败 (rc=$rc)")
         }
     }
 
@@ -206,7 +206,7 @@ class AndroidFlashDfuTransport(
     override fun controlOut(bmRequestType: Int, bRequest: Int, wValue: Int, wIndex: Int, data: ByteArray, timeoutMs: Int): Int {
         val conn = connection ?: throw FlashTransportError("DFU 连接已关闭")
         val rc = conn.controlTransfer(bmRequestType, bRequest, wValue, wIndex, if (data.isEmpty()) null else data, data.size, timeoutMs)
-        if (rc < 0) throw FlashTransportError("DFU controlOut 失败 (req=0x${bRequest.toString(16)}, rc=$rc)")
+        if (rc != data.size) throw FlashTransportError("DFU controlOut 失败 (req=0x${bRequest.toString(16)}, rc=$rc)")
         return rc
     }
 

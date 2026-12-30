@@ -225,6 +225,8 @@ def main(argv=None) -> int:
             continue
 
         orig = common.read_file(src_path)
+        if info.get("alternate_sha256"):
+            info = common.stock_profile(info, sha(orig))
         if info.get("sha256") and sha(orig) != info["sha256"]:
             print("  [FAIL] 原厂固件 sha256 不匹配")
             fail += 1
@@ -265,6 +267,8 @@ def main(argv=None) -> int:
 
         if args.test_options:
             for vopts in _option_variants(info):
+                if info.get("alternate_sha256") and info["alternate_sha256"] == info.get("sha256") and vopts.get("native_ttl"):
+                    continue
                 vlabel = ", ".join("%s=%s" % (k, v) for k, v in vopts.items())
                 print("  --- 选项变体 (%s) ---" % vlabel)
                 vchecks: list[tuple[bool, str]] = []

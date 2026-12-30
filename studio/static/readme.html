@@ -71,6 +71,10 @@ a:hover{text-decoration:underline}
 .md pre code{background:transparent;border:0;padding:0;color:#c8d6e2;font-size:inherit}
 .md blockquote{margin:14px 0;padding:10px 14px;border-left:3px solid var(--teal);border-radius:0 10px 10px 0;background:rgba(111,168,165,.07);color:var(--ink2)}
 .md blockquote p{margin:6px 0}
+.md .alert-IMPORTANT{border-color:#ad92ef;background:rgba(173,146,239,.08)}
+.md .alert-CAUTION,.md .alert-WARNING{border-color:#f0b56b;background:rgba(240,181,107,.07)}
+.md a[id],.md summary[id]{scroll-margin-top:84px}
+.md img[src$=".svg"]{border:0;border-radius:0;background:none;margin:2px 0;vertical-align:middle}
 .md table{border-collapse:collapse;width:100%;margin:12px 0;font-size:12px;display:block;overflow:auto}
 .md th,.md td{border:1px solid rgba(255,255,255,.09);padding:8px 10px;text-align:left;vertical-align:top}
 .md th{background:rgba(111,168,165,.1);color:#fff;white-space:nowrap}
@@ -199,10 +203,19 @@ a:hover{text-decoration:underline}
     });
     return doc.body.innerHTML;
   }
-  function rewrite(container) {
+  function rewrite(container, bundled) {
+    container.querySelectorAll('blockquote > p:first-child').forEach(function (p) {
+      var first = p.firstChild;
+      var tag = first && first.nodeType === 3 && first.data.match(/^\[!(IMPORTANT|TIP|CAUTION|WARNING|NOTE)\]\s*/);
+      if (!tag) return;
+      first.deleteData(0, tag[0].length);
+      p.parentNode.classList.add('alert-' + tag[1]);
+    });
     Array.prototype.forEach.call(container.querySelectorAll('img[src]'), function (img) {
       var s = img.getAttribute('src') || '';
-      if (!/^(https?:|data:|\/)/i.test(s)) {
+      if (bundled && s.indexOf('docs/images/') === 0) {
+        img.setAttribute('src', '/' + s);
+      } else if (!/^(https?:|data:|\/)/i.test(s)) {
         img.setAttribute('src', RAW + s.replace(/^\.\//, '').replace(/^\//, ''));
       }
       img.setAttribute('loading', 'lazy');
@@ -262,10 +275,10 @@ a:hover{text-decoration:underline}
     var rawHtml = window.marked.parse(md, {gfm: true, breaks: false, headerIds: false, mangle: false});
     var tmp = document.createElement('div');
     tmp.innerHTML = sanitize(rawHtml);
-    rewrite(tmp);
+    rewrite(tmp, payload.source === 'bundled');
     contentEl.innerHTML = '';
     contentEl.appendChild(tmp);
-    contentEl.className = '';
+    contentEl.className = 'md';
     buildToc(tmp);
     var isFallback = payload.source === 'bundled' || payload.fallback;
     setBadge(srcEl, isFallback ? '离线内置 README' : '已自动拉取最新 main', isFallback ? 'warn' : 'ok');

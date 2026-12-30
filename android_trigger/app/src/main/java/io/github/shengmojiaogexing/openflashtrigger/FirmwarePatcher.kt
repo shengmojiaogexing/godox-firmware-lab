@@ -39,8 +39,13 @@ object FirmwarePatcher {
         val stockSha256: String,
         val stockSize: Int,
         val expectedFilename: String,
-        val urls: List<String>
-    )
+        val urls: List<String>,
+        val alternateStockSha256: String = ""
+    ) {
+        fun acceptsStock(sha: String) = stockSha256.isEmpty() ||
+            sha.equals(stockSha256, true) ||
+            (alternateStockSha256.isNotBlank() && sha.equals(alternateStockSha256, true))
+    }
 
     data class KeySlot(val type: String, val offset: Int, val rd: Int = 0)
     data class FreqSlot(val offset: Int, val table: Map<Int, ByteArray>)
@@ -463,7 +468,7 @@ object FirmwarePatcher {
             rawBytes
         }
         val actualSha = FirmwareProbe.sha256Hex(extracted)
-        if (item.stockSha256.isNotEmpty() && !actualSha.equals(item.stockSha256, ignoreCase = true)) {
+        if (!item.acceptsStock(actualSha)) {
             throw IllegalArgumentException(
                 "导入的原厂固件 SHA-256 与 ${item.model} 不符（期望 ${item.stockSha256.take(10)}，实际 ${actualSha.take(10)}）"
             )
@@ -480,7 +485,7 @@ object FirmwarePatcher {
         val cache = stockCacheFile(context, item)
         if (cache.isFile && cache.length() > 0) {
             val cached = cache.readBytes()
-            if (item.stockSha256.isEmpty() || FirmwareProbe.sha256Hex(cached).equals(item.stockSha256, ignoreCase = true)) {
+            if (item.acceptsStock(FirmwareProbe.sha256Hex(cached))) {
                 logCb?.invoke("命中本机原厂固件缓存: ${item.expectedFilename} (${cached.size}B)")
                 return cached
             }
@@ -511,7 +516,7 @@ object FirmwarePatcher {
                     raw
                 }
                 val sha = FirmwareProbe.sha256Hex(extracted)
-                if (item.stockSha256.isNotEmpty() && !sha.equals(item.stockSha256, ignoreCase = true)) {
+                if (!item.acceptsStock(sha)) {
                     throw IllegalStateException("下载文件 SHA-256 校验失败 ($sha)")
                 }
                 cache.writeBytes(extracted)

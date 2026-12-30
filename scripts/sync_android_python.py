@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import shutil
+import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -60,4 +61,9 @@ def sync() -> None:
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--gradle"]:
+        source = DST / "mobile_studio_api.py"
+        DST = REPO / "android_trigger" / "app" / "build" / "generated" / "firmwarePython"
+        DST.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, DST / source.name)
     sync()

@@ -314,7 +314,11 @@ class FlasherManager:
                 )
                 with self._lock:
                     job.result = res
-                    job.status = "done"
+                    if res.get("bytes_sent", 0) > res["bytes_written"]:
+                        job.status = "error"
+                        job.error = job.progress.message
+                    else:
+                        job.status = "done"
             except Exception as exc:
                 with self._lock:
                     job.error = job.progress.message if job.progress.stage == "error" else str(exc)

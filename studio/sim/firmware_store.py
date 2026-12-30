@@ -234,11 +234,11 @@ _BT_FLASH_PREFIXES: tuple[str, ...] = (
     "it30pro",
     "it32",
     "luxmaster",
-    "v1midn",
+    "v1mid",
     "v1pro",
 )
 _BT_TRIGGER_PREFIXES: tuple[str, ...] = ("x3", "xpro2", "x2t")
-_TOUCH_PREFIXES: tuple[str, ...] = ("x3", "v100", "v480", "it30pro", "it32")
+_TOUCH_PREFIXES: tuple[str, ...] = ("x3", "v100", "v480", "v1mid", "it30pro", "it32")
 
 
 def infer_capabilities(device_id: str, kind: str = "flash") -> dict[str, bool]:

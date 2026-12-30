@@ -102,14 +102,10 @@ class G3Flasher(private val tx: HidTransport) {
         }
 
         fun probeDevice(tx: HidTransport, timeoutMs: Int = 480, retries: Int = 2): Pair<Boolean, String> {
-            repeat(4) {
-                val stale = tx.readReport(10)
-                if (stale.isEmpty()) return@repeat
-                val parsed = parseResponse(stale)
-                if (parsed != null && parsed.first == RESP_PROBE_V2) {
-                    val id = parseDeviceId(parsed.second)
-                    if (id.isNotEmpty()) return true to id
-                }
+            // Discard queued reports. A previous scan cannot attest the live device.
+            var stale = 0
+            while (tx.readReport(10).isNotEmpty()) {
+                if (++stale >= 16) throw G3ProtocolError("无法排空旧回包，请重新连接设备")
             }
             val frame = buildFrame(CMD_PROBE)
             val rounds = maxOf(1, retries)
@@ -190,6 +186,10 @@ class G3Flasher(private val tx: HidTransport) {
         val liveId = liveIdRaw.trim()
         val expId = expectedDeviceId.trim()
 
+        if (liveV2 && (liveId.count { it.isLetterOrDigit() } < 2 ||
+                liveId.any { it.isISOControl() || it == '\uFFFD' })) {
+            throw G3ProtocolError("本次握手未取得有效型号，已停止刷写，请重新扫描")
+        }
         if (expectedV2 == false && liveV2) {
             throw G3ProtocolError("硬件实时复核冲突：此前为 Legacy，但当前接入了 G3 V2.0 设备 ('$liveId')！已中止防变砖。")
         }
@@ -201,7 +201,7 @@ class G3Flasher(private val tx: HidTransport) {
         }
 
         val v2Mode = liveV2
-        val devId = liveId.ifEmpty { expId }
+        val devId = liveId
 
         if (v2Mode && !force) {
             if (devId.isEmpty() || !FirmwareProbe.g3DeviceIdMatchesFirmware(devId, fw)) {
@@ -234,8 +234,9 @@ class G3Flasher(private val tx: HidTransport) {
         // cmd=0x00 准备/擦除（动态 45s~82s 超时，兼容 iT30Pro / iT32 / V100 / X3Pro 大容量 Flash 擦除）
         val eraseTimeoutMs = maxOf(45_000L, 25_000L + totalBlocks * 30L)
         progressCb?.invoke("erase", 0, totalBytes, "发送擦除指令 (cmd=0x00，最长等待 ${eraseTimeoutMs / 1000}s)...")
+        if (cancelCheck?.invoke() == true) throw G3ProtocolError("已在擦除前取消")
         tx.writeReport(buildFrame(CMD_PREPARE))
-        waitAck(
+        val prepared = waitAck(
             stepName = "准备/擦除 (cmd=0x00)",
             timeoutMs = eraseTimeoutMs,
             pollMs = 500,
@@ -244,11 +245,22 @@ class G3Flasher(private val tx: HidTransport) {
                 progressCb?.invoke("erase", 0, totalBytes, "设备正在擦除 Flash，请勿断开 OTG（已等待 ${sec}s）...")
             }
         )
+        if (prepared.first != 0x01) throw G3ProtocolError("擦除应答不匹配，已停止写入")
+        if (cancelCheck?.invoke() == true) throw G3ProtocolError("擦除后已停止")
+
 
         // cmd=0x02 开始写入
         progressCb?.invoke("erase", 0, totalBytes, "擦除完成，发送开始传输指令 (cmd=0x02)...")
         tx.writeReport(buildFrame(CMD_START))
-        waitAck("启动传输 (cmd=0x02)", timeoutMs = 12_000L, cancelCheck = cancelCheck)
+        val started = waitAck("启动传输 (cmd=0x02)", timeoutMs = 12_000L, cancelCheck = cancelCheck)
+        if (started.first != 0x03) throw G3ProtocolError("启动应答不匹配，已停止写入")
+        val fixedStatus = prepared.second.contentEquals(started.second) &&
+            prepared.second[0] == 0x47.toByte() && prepared.second[1] == 0x6f.toByte()
+        var firstCommand = -1
+        var echoesBank: Boolean? = null
+        var fixed = false
+        var numbered = false
+
 
         // 逐 1024B 块发送
         val pkt65 = ByteArray(REPORT_SIZE)
@@ -268,7 +280,29 @@ class G3Flasher(private val tx: HidTransport) {
                 tx.writeReport(pkt65)
             }
 
-            waitAck("第 ${blkIdx + 1}/$totalBlocks 块", timeoutMs = 10_000L, cancelCheck = cancelCheck)
+            val ack = waitAck("第 ${blkIdx + 1}/$totalBlocks 块", timeoutMs = 10_000L, cancelCheck = cancelCheck)
+            val (command, reply) = ack
+            if (blkIdx == 0) {
+                firstCommand = command
+                fixed = command == 0x05 && fixedStatus && reply.contentEquals(prepared.second)
+            }
+            val valid = if (v2Mode) {
+                command == firstCommand && (command == 0x09 ||
+                    (fixed && devId.equals("it30pros", ignoreCase = true)))
+            } else {
+                if (blkIdx >= 256 && echoesBank == null) echoesBank = command != 0x05
+                command == (if (echoesBank == true) 0x05 or ((blkIdx shr 4) and 0xf0) else 0x05)
+            }
+            if (!valid || (fixed && !reply.contentEquals(prepared.second))) {
+                throw G3ProtocolError("数据块 $blkIdx 的应答与当前阶段不符，已停止写入")
+            }
+            if (!fixed && (numbered || reply.any { it != 0.toByte() })) {
+                numbered = true
+                val index = if (v2Mode) ByteBuffer.wrap(reply).int else reply[0].toInt() and 255
+                if (index != (if (v2Mode) blkIdx else blkIdx and 255)) {
+                    throw G3ProtocolError("数据块 $blkIdx 的回显序号错误，已停止写入")
+                }
+            }
             progressCb?.invoke(
                 "write",
                 endOff,

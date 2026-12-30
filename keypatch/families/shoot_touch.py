@@ -35,11 +35,17 @@ _LAYOUTS = {
     "v480c": Layout(
         0x08014318, 0x0800EE50, 0x20000486, 0x200005B0, fifo=0x0802015C, buffer=0x200003D7
     ),
+    "v1mids": Layout(
+        0x080149F0, 0x0800F640, 0x20000482, 0x200005AE, fifo=0x0801FE34, buffer=0x200003D3
+    ),
     "v480s": Layout(
         0x08014BC4, 0x0800F678, 0x20000482, 0x200005AE, fifo=0x0802015C, buffer=0x200003D3
     ),
     "v480n": Layout(
         0x08014360, 0x0800EC3C, 0x20000442, 0x2000056C, fifo=0x0801F5A0, buffer=0x20000393
+    ),
+    "v1midf": Layout(
+        0x08014CC0, 0x0800F788, 0x20000432, 0x2000055C, fifo=0x0801FBBC, buffer=0x20000383
     ),
     "v480f": Layout(
         0x08014EA4, 0x0800F7C4, 0x20000432, 0x2000055C, fifo=0x0801FE84, buffer=0x20000383
@@ -57,12 +63,18 @@ _LAYOUTS = {
 # optional V100 menu, on mutually exclusive boards. No charge timer or
 # anti-replay word shares these addresses.
 ROW, TITLE, VALUE, FLAG = 0x34, 0x38, 0x3C, 0xC3
-_MODES = {"it30pros": 0x08020A34, "it32_wz": 0x0802DC28, "v480s": 0x0801D9A8}
+_MODES = {"it30pros": 0x08020A34, "it32_wz": 0x0802DC28, "v480s": 0x0801D9A8, "v1mids": 0x0801D65C}
 _V_HOOKS = {
     "v480c": (
         (0x08019C10, "20780328", "arm"),
         (0x08019BFA, "f5f729f9", "force"),
         (0x08019D86, "faf7c7fa", "level"),
+    ),
+    "v1mids": (
+        (0x08019A3A, "9af80000", "arm"),
+        (0x08019A22, "f5f70dfe", "force"),
+        (0x08019AFE, "faf777ff", "level"),
+        (0x080199A4, "03f05afe", "modes"),
     ),
     "v480s": (
         (0x08019CF2, "9af80000", "arm"),
@@ -74,6 +86,13 @@ _V_HOOKS = {
         (0x08018EEA, "9af80000", "arm"),
         (0x08018EAA, "f5f7c7fe", "force"),
         (0x08018FAA, "fbf7d9f9", "level"),
+    ),
+    "v1midf": (
+        (0x0801987C, "98f80000", "arm"),
+        (0x0801983E, "f5f7a3ff", "force"),
+        (0x0801996A, "fbf7a9f9", "level"),
+        (0x080198D2, "fbf7f5f9", "level"),
+        (0x0801991C, "fbf7d0f9", "level"),
     ),
     "v480f": (
         (0x08019B28, "98f80000", "arm"),

@@ -192,6 +192,10 @@ class FlashStudioActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        UpdateManager.requireAuthorized(this, onCancel = { finish() }) { initializeStudio() }
+    }
+
+    private fun initializeStudio() {
         window.statusBarColor = Color.parseColor(CyberUi.BG)
         window.navigationBarColor = Color.parseColor(CyberUi.BG)
         usbManager = getSystemService(Context.USB_SERVICE) as UsbManager
@@ -869,8 +873,14 @@ class FlashStudioActivity : AppCompatActivity() {
                 }
                 switchStep(1)
             }
-            1 -> generateAllSelectedFirmwares()
-            2 -> startFlashing()
+            1 -> UpdateManager.requireAuthorized(this) { if (activeStep == 1) generateAllSelectedFirmwares() }
+            2 -> {
+                val device = currentDevice
+                val firmware = currentFirmware
+                UpdateManager.requireAuthorized(this) {
+                    if (activeStep == 2 && !busyFlag.get() && device === currentDevice && firmware === currentFirmware) startFlashing()
+                }
+            }
         }
     }
 
