@@ -230,6 +230,11 @@ class _BlockReplies:
         self.pipeline = pipeline
         self.command = self.bank = None
         self.fixed = self.numbered = False
+        # Some G3 Legacy bootloaders return a non-zero status payload for the
+        # first data block. It is not a block-number echo. Keep it until block
+        # 1 so a repeated status response can be identified safely.
+        self._legacy_first_payload: bytes | None = None
+        self.legacy_opaque = False
 
     def accept(self, index: int, cmd: int, payload: bytes) -> None:
         if index == 0:
@@ -246,6 +251,22 @@ class _BlockReplies:
             valid = cmd == (5 | ((index >> 8) << 4) if self.bank else 5)
         if not valid or (self.fixed and payload != self.status):
             raise G3ProtocolError(f"G3 数据块 {index} ACK 错误 0x{cmd:02X}")
+        if not self.fixed and not self.v2:
+            if self.legacy_opaque:
+                return
+            if index == 0 and not self.numbered and any(payload):
+                self._legacy_first_payload = bytes(payload)
+                return
+            if (
+                index == 1
+                and self._legacy_first_payload is not None
+                and bytes(payload) == self._legacy_first_payload
+            ):
+                # Repeated opaque ACK payloads are a device status convention,
+                # not a sequence echo. Keep command and transport validation,
+                # and relax only the ambiguous sequence field for this session.
+                self.legacy_opaque = True
+                return
         if not self.fixed and (self.numbered or any(payload)):
             self.numbered = True
             width = 4 if self.v2 else 1

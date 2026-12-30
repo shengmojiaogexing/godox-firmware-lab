@@ -106,6 +106,20 @@ class ThreeReportPipelineTest(unittest.TestCase):
         with self.assertRaises(G3ProtocolError):
             numbered.accept(2, 9, bytes(57))
 
+    def test_legacy_repeated_status_ack_does_not_look_like_block_zero_sequence(self):
+        replies = _BlockReplies(False, "", None, False)
+        status = b"LEGACY-STATUS".ljust(57, b"\x00")
+        replies.accept(0, 5, status)
+        replies.accept(1, 5, status)
+        replies.accept(2, 5, status)
+        self.assertTrue(replies.legacy_opaque)
+
+    def test_legacy_non_repeated_ack_still_checks_sequence(self):
+        replies = _BlockReplies(False, "", None, False)
+        replies.accept(0, 5, b"first".ljust(57, b"\x00"))
+        with self.assertRaisesRegex(G3ProtocolError, "序号不符"):
+            replies.accept(1, 5, b"second".ljust(57, b"\x00"))
+
 
 if __name__ == "__main__":
     unittest.main()

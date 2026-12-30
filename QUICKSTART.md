@@ -4,7 +4,7 @@
 
 **神牛固件研究工坊 · 查型号 / 更新工坊 / 制作固件 / 排查问题**
 
-[![GPL-3.0-or-later · V9.1.2-r10 · 127 个设备条目](docs/images/review-20261229/project.svg)](docs/设备清单.md)
+[![GPL-3.0-or-later · V9.1.2-r12 · 127 个设备条目](docs/images/review-20261229/project.svg)](docs/设备清单.md)
 
 [🏠 主项目首页](README.md)　·　[📱 设备清单](docs/设备清单.md)　·　[🧭 机内图标](docs/历史手册.md#icons)　·　[💬 QQ 群 546820728](README.md#group)
 
@@ -63,7 +63,7 @@
 
 ## 📢 2. 这次修了什么
 
-**Windows r10 测试版**：修复更新中心下载核心更新时提示「The read operation timed out」的问题——下载等待延长到 120 秒，并自动重试。上一版 r9 修复了授权弹窗重复出现的问题，并更正了 AD100 Pro II 的 AR 说明。本次不需要重刷设备，Android 4.4.1 用户也不用重装。
+**Windows r12 测试版**：修复 r11 测试版程序内版本号仍显示 `9.1.2-r10`、导致更新中心反复提示升级的问题；并包含 r11 的 G3 Legacy 首块重复状态 ACK 误判修复。本次不需要重刷设备，Android 4.4.1 用户也不用重装。
 
 上一版增加了 V1mid S / F，并区分 X3 Pro N V1.14 的两份原厂文件。固件定制按「选择机型 → 配置固件 → 生成结果」操作，详见 [项目首页](README.md#start)。
 

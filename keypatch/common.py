@@ -27,7 +27,7 @@ import struct
 import sys
 
 # 工具修订号独立于各机型屏幕可显示的固件版本。
-TOOL_VERSION = "9.1.2-r10"
+TOOL_VERSION = "9.1.2-r12"
 
 # 原版固件 ID 编码公式里的分子
 ID_NUMERATOR = 50024

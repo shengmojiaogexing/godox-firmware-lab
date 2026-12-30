@@ -1,6 +1,6 @@
 <div align="center">
 
-# Godox Firmware Lab · 神牛固件研究工坊（V9.1.2-r10）
+# Godox Firmware Lab · 神牛固件研究工坊（V9.1.2-r12）
 
 ### ⭐ 请给主项目 [shengmojiaogexing/godox-firmware-lab](https://github.com/shengmojiaogexing/godox-firmware-lab) 点 Star。
 
@@ -10,7 +10,7 @@
 
 **🔦 81 款闪光灯 / 38 款引闪器 / 8 款接收器** · KEY 私有配对与 AR 抗重放 · 常亮灯协同中控 · 原厂文件识别 · 免导出直刷 · 离线验证 · Windows / Android 更新中心
 
-[![GPL-3.0-or-later · V9.1.2-r10 · 127 个设备条目](docs/images/review-20261229/project.svg)](#models)
+[![GPL-3.0-or-later · V9.1.2-r12 · 127 个设备条目](docs/images/review-20261229/project.svg)](#models)
 [![Python 3.10+ · Windows / Linux / macOS](docs/images/review-20261229/python.svg)](#start)
 
 [📘 易读版](QUICKSTART.md)　·　[📱 设备清单](docs/设备清单.md)　·　[🖼️ 界面预览](#preview)　·　[💬 交流群](#group)　·　[🐛 问题反馈](https://github.com/shengmojiaogexing/godox-firmware-lab/issues)
@@ -59,7 +59,7 @@
 > [!IMPORTANT]
 > - **主仓长期提供源码**。这里维护项目实现、开源研究资料、设备说明和测试。主仓的源码 ZIP 不是安装包，下载后请按 [构建说明](#start) 准备环境。
 > - **安装包定期开放**。[OpenFlash-Releases](https://github.com/shengmojiaogexing/OpenFlash-Releases) 维护 Windows 安装版、便携版和 Android APK。子仓未开放时可能返回 404，主仓不受影响。
-> - **当前测试版**：Windows `9.1.2-r10`、Android `4.4.1`（`versionCode 20`，沿用此前调试证书）。尚未完成真机刷写验收。测试版请勿用于工作设备。
+> - **当前测试版**：Windows `9.1.2-r12`、Android `4.4.1`（`versionCode 20`，沿用此前调试证书）。尚未完成真机刷写验收。测试版请勿用于工作设备。
 > - **已安装用户**：更新中心单独提供软件更新、签名内容包与公告。固件规则更新要重启工坊才生效；更新本身不会把文件写进灯里。
 > - **机型维护**：原厂同版本可能有修订，除版本号还要看卡口、主板、文件大小与摘要。收录、离线验证和实机测试分开记录。
 > - **定制固件更新。** 新脚本随源码提供。AI 可以查这台设备上次正常使用的版本，保留配对，按你的要求更改选项。你确认后再写入，开机检查后告诉它结果。[查看步骤和同款两版的处理方法](docs/AI-UPDATE.md)。
@@ -486,13 +486,13 @@ python studio/server.py --port 18780 --open
 
 <a id="updates"></a>
 
-### 5. 安装版、自动更新、更新中心与 G1 驱动（r10）
+### 5. 安装版、自动更新、更新中心与 G1 驱动（r12）
 
 **只升级软件不用接灯。** 已开始刷写时，先等任务结束，再安装更新或重启应用。若提示本轮为测试版，请先备份配置并在非工作环境中验证。
 
 | 你看到的更新 | 它会改动什么 | 什么时候生效 |
 | --- | --- | --- |
-| Windows 核心 `9.1.2-r10` | 本机服务、界面、固件定制与刷机台授权、离线图文帮助 | 确认安装并重新打开应用后。 |
+| Windows 核心 `9.1.2-r12` | 本机服务、界面、固件定制与刷机台授权、离线图文帮助 | 确认安装并重新打开应用后。 |
 | Android `4.4.1`（20） | 原生界面、授权检查、USB 与固件处理逻辑 | 由系统安装器确认后生效；本次沿用调试证书。 |
 | 固件内容包 | 支持机型、选项和生成规则，不含原厂固件 | 下载、验签并重启应用后。 |
 | 设备固件 | 灯或引闪器内部的程序 | 只有另行确认并成功写入才会改变。 |
@@ -703,7 +703,7 @@ node studio/tests/probe_ar_file.mjs
 node studio/tests/probe_usb_reliability.mjs
 
 # 10. 检查更新中心的公开版本，需要联网（可加 --install-content 验证内容包）
-python openflash_update.py --platform windows --core 9.1.2-r10 --check
+python openflash_update.py --platform windows --core 9.1.2-r12 --check
 python openflash_update.py --platform android --core 4.4.1 --check
 
 # 11. 检查菜单、功率和触控，以及 DFU 文件读取
@@ -1054,6 +1054,12 @@ AD600BM (G3) 保持原版 M 档功率序列。两款都没有 1.1/1 扩展档。
 <a id="changes"></a>
 
 ## 📜 更新日志
+
+### 2026 年 12 月 30 日 · Windows 9.1.2-r12 测试版
+
+- **版本号修复**：r11 测试版的程序本体仍上报 `9.1.2-r10`，导致更新中心反复提示升级 r11、安装后仍显示 r10。r12 统一版本号为 `9.1.2-r12`，可正常识别为最新版。
+- **G3 Legacy 刷写**：包含 r11 的修复——首个数据块返回重复状态 ACK 时不再误判为序号错误；设备型号、协议命令、传输校验与后续序号检查保持不变。
+- **升级**：Windows r7–r11 用户可在更新中心更新到 r12，或直接下载本轮 EXE 覆盖安装。Android 仍为 4.4.1（20），内容包不变，无须重装；本次不需要重刷设备。
 
 ### 2026 年 12 月 29 日 · Windows 9.1.2-r10 测试版
 
