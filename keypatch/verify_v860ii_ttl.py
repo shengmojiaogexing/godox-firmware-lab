@@ -1,4 +1,4 @@
-"""X3 Pro-O -> V860II-N (G1/G3) and V860II-C (G1) radio regressions.
+"""X3 Pro-O and O/N source handling on V860II-N (G1/G3) and V860II-C (G1).
 
 Run from repository root with python keypatch/verify_v860ii_ttl.py -v.
 Only local images are used. Signal, capacitors and emitted light are not modeled.
@@ -282,6 +282,24 @@ class V860Regression(unittest.TestCase):
                 direct(dev, 192, False)
                 self.assertEqual(dev.trigger(25, sync=10), [])
                 self.assertFalse(dev.pwm)
+
+    def test_display_requires_directed_meter_and_only_overrides_known_sources(self):
+        for model, ar, extended in itertools.product(MODELS, (False, True), (False, True)):
+            dev = board(model, ar=ar, extended=extended)
+            for sender, high in itertools.product(range(0, 256, 16), (False, True)):
+                with self.subTest(model=model, ar=ar, extended=extended, sender=sender, hs=high):
+                    standard(dev, 128, high, profile=1)
+                    dev.prop(80, 0xE0, sender | 8 | int(high))
+                    dev.prop(80, 0xE5, 31)
+                    dev.prop(11, 0xE5, 255)
+                    self.assertEqual(dev.show(), 1)
+                    dev.prop(10, 0xE5, 128)
+                    dev.prop(80, 0xC0, 1)
+                    self.assertEqual(dev.show(), {0x30: 2, 0x50: 4}.get(sender, 1))
+                    dev.prop(10, 0xB9, 77)
+                    self.assertEqual(dev.show(), 1)
+                    dev.prop(80, 0xC0, 4)
+                    self.assertEqual(dev.show(), 4)
 
     def test_preflash_mask_cannot_create_direct_metering(self):
         for model in MODELS:

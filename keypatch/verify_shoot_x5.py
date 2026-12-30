@@ -115,15 +115,29 @@ class Detach(unittest.TestCase):
         for d in _CHECKSUM:
             m = load(d)
             with self.subTest(model=d):
-                image = m.apply(h._original(d), 0x5261)[0]
+                original = h._original(d)
+                image = m.apply(original, 0x5261)[0]
                 c = _cpu(m.DEVICE["base"], image)
+                factory = d == "it32r" and m.is_official(original)
+                control = _cpu(m.DEVICE["base"], original) if factory else None
                 for i, slot in enumerate(m.SPEC.x5_subs):
                     with self.subTest(slot=i):
                         a = _Shoe(i, image, slot)
                         brand = it32_direct._SLOTS[i][0]
+                        if factory:
+                            # Only the radio routine and saved ID limit may change in
+                            # the official shoe. Its stock shooting code must be intact.
+                            permitted = set(range(slot.fn_va, slot.fn_va + 56))
+                            permitted.update((slot.cmp63_va, slot.cmp63_va + 1))
+                            diff = {slot.sub_base + j for j in range(slot.sub_len)
+                                    if original[slot.file_off+j] != image[slot.file_off+j]}
+                            self.assertTrue(diff and diff <= permitted)
                         for active in (False, True, False):
                             data = _dock(d, c, brand, active)
-                            self.assertEqual(data[6:10], bytes([0x8A, 3, 0xE3 + 0x10 * active, 31]))
+                            if factory:
+                                self.assertEqual(data, _dock(d, control, brand, active))
+                            extension = active and not factory
+                            self.assertEqual(data[6:10], bytes([0x8A, 3, 0xE3 + 0x10 * extension, 31]))
                             self.assertEqual((sum(data[:-1]) + 0xD1) & 255, data[-1])
                             self.assertEqual(a.receive(data), 0)
                             bad = bytearray(data)
@@ -132,7 +146,7 @@ class Detach(unittest.TestCase):
                             for pc in shoot_x5.SHOES[i].prep:
                                 for sync in (0, 1):
                                     want = [bytes([0xA9, 80, 0xB3, sync])]
-                                    if active:
+                                    if extension:
                                         want += list(
                                             map(
                                                 bytes.fromhex,

@@ -16,7 +16,7 @@ import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
 
 /**
- * Android 端全系 124 款神牛设备原生固件定制生成引擎（零外部依赖，与 PC keypatch / antireplay 100% 逐字节一致）。
+ * Android 固件目录、原厂输入校验、缓存和兼容旧版蓝图的生成入口。
  */
 object FirmwarePatcher {
 
@@ -40,11 +40,20 @@ object FirmwarePatcher {
         val stockSize: Int,
         val expectedFilename: String,
         val urls: List<String>,
-        val alternateStockSha256: String = ""
+        val alternateStockSha256: String = "",
+        val officialSha256: String = "",
+        val rarSha256: Set<String> = emptySet()
     ) {
-        fun acceptsStock(sha: String) = stockSha256.isEmpty() ||
-            sha.equals(stockSha256, true) ||
-            (alternateStockSha256.isNotBlank() && sha.equals(alternateStockSha256, true))
+        fun acceptsStock(sha: String) = sha.length == 64 &&
+            (sha.equals(stockSha256, true) || sha.equals(alternateStockSha256, true))
+
+        fun versionLabel(sha: String) = when {
+            !acceptsStock(sha) -> "未校验"
+            sha.equals(officialSha256, true) -> "官网版"
+            id == "it32r" -> "Test5"
+            id == "x3pron" -> "早期版"
+            else -> "本地版"
+        }
     }
 
     data class KeySlot(val type: String, val offset: Int, val rd: Int = 0)
@@ -248,6 +257,11 @@ object FirmwarePatcher {
         return parseCatalogJson(jsonText)
     }
 
+    internal fun rarDigests(o: JSONObject): Set<String> {
+        val arr = o.optJSONArray("rar_sha256") ?: return emptySet()
+        return (0 until arr.length()).map { arr.getString(it) }.toSet()
+    }
+
     fun parseCatalogJson(jsonText: String): List<DeviceCatalogItem> {
         val arr = JSONArray(jsonText)
         val out = ArrayList<DeviceCatalogItem>(arr.length())
@@ -268,6 +282,9 @@ object FirmwarePatcher {
                     ext = o.optString("ext", ".bin"),
                     version = o.optString("version", ""),
                     stockSha256 = o.optString("stock_sha256", ""),
+                    alternateStockSha256 = o.optString("alternate_stock_sha256", ""),
+                    officialSha256 = o.optString("official_sha256", ""),
+                    rarSha256 = rarDigests(o),
                     stockSize = o.optInt("stock_size", 0),
                     expectedFilename = o.optString("expected_filename", ""),
                     urls = urls
@@ -461,15 +478,20 @@ object FirmwarePatcher {
         return f.isFile && f.length() > 0
     }
 
-    private fun validatedStock(item: DeviceCatalogItem, rawBytes: ByteArray, origName: String): ByteArray {
-        val extracted = if (rawBytes.size >= 4 && rawBytes[0] == 'P'.code.toByte() && rawBytes[1] == 'K'.code.toByte()) {
-            val match = if (item.stockSha256.isBlank()) null else item::acceptsStock
-            FirmwareProbe.extractFromZip(rawBytes, origName, match).first
+    internal fun validatedStock(item: DeviceCatalogItem, rawBytes: ByteArray, origName: String, official: Boolean = false): ByteArray {
+        val extracted = if (GodoxRar.matches(rawBytes)) {
+            GodoxRar.extract(rawBytes, item)
+        } else if (rawBytes.size >= 4 && rawBytes[0] == 'P'.code.toByte() && rawBytes[1] == 'K'.code.toByte()) {
+            FirmwareProbe.extractFromZip(rawBytes, origName, item::acceptsStock).first
         } else {
             rawBytes
         }
         require(extracted.size in 1..(16 * 1024 * 1024)) { "原厂固件大小不合法" }
         val actualSha = FirmwareProbe.sha256Hex(extracted)
+        if (official) {
+            val expected = item.officialSha256.ifBlank { item.stockSha256 }
+            require(expected.isNotBlank() && actualSha.equals(expected, true)) { "官网固件版本与当前登记的校验值不符，已保留本地文件" }
+        }
         if (!item.acceptsStock(actualSha)) {
             throw IllegalArgumentException(
                 "导入的原厂固件 SHA-256 与 ${item.model} 不符（期望 ${item.stockSha256.take(10)}，实际 ${actualSha.take(10)}）"
@@ -488,22 +510,80 @@ object FirmwarePatcher {
         }
     }
 
+    private fun readStock(file: File): ByteArray? {
+        if (!file.isFile || file.length() !in 1L..(16L * 1024 * 1024)) return null
+        return file.inputStream().use { FirmwareProbe.readFirmwareInput(it) }
+    }
+
+    private fun revisionFile(cache: File, item: DeviceCatalogItem, digest: String): File {
+        require(item.acceptsStock(digest) && digest.matches(Regex("[a-f0-9]{64}")))
+        return File(cache.parentFile, "revisions/$digest/${cache.name}")
+    }
+
+    // Only the two registered revisions of the same model can be swapped.
+    // Use the actual previous bytes, including caches created by older apps.
+    @Synchronized
+    private fun installStock(cache: File, item: DeviceCatalogItem, data: ByteArray) {
+        val digest = FirmwareProbe.sha256Hex(data)
+        require(item.acceptsStock(digest))
+        if (item.alternateStockSha256.isNotBlank()) {
+            val previous = readStock(cache)
+            if (previous != null) {
+                val old = FirmwareProbe.sha256Hex(previous)
+                if (old == digest) return
+                if (item.acceptsStock(old)) {
+                    val backup = revisionFile(cache, item, old)
+                    if (!backup.exists()) {
+                        backup.parentFile?.mkdirs()
+                        writeStock(backup, previous)
+                    }
+                    check(readStock(backup)?.contentEquals(previous) == true) {
+                        "旧版备份校验失败，已保留当前固件"
+                    }
+                }
+            }
+        }
+        writeStock(cache, data)
+    }
+
+    /** Read only on a worker thread. A damaged backup must not be offered for restore. */
+    fun stockRevisions(context: Context, item: DeviceCatalogItem): Pair<String, List<String>> {
+        val cache = stockCacheFile(context, item)
+        val current = readStock(cache)?.let { FirmwareProbe.sha256Hex(it) }.orEmpty()
+        val earlier = listOf(item.stockSha256, item.alternateStockSha256).distinct().filter {
+            it != current && item.acceptsStock(it) &&
+                readStock(revisionFile(cache, item, it))?.let { data -> FirmwareProbe.sha256Hex(data) } == it
+        }
+        return current to earlier
+    }
+
+    @Synchronized
+    fun restoreStock(context: Context, item: DeviceCatalogItem, digest: String): ByteArray {
+        val cache = stockCacheFile(context, item)
+        val data = checkNotNull(readStock(revisionFile(cache, item, digest))) { "旧版备份不存在" }
+        check(FirmwareProbe.sha256Hex(data) == digest) { "旧版备份校验失败" }
+        installStock(cache, item, data)
+        return data
+    }
+
     fun saveImportedStock(context: Context, item: DeviceCatalogItem, rawBytes: ByteArray, origName: String): ByteArray {
         val data = validatedStock(item, rawBytes, origName)
-        writeStock(stockCacheFile(context, item), data)
+        installStock(stockCacheFile(context, item), item, data)
         return data
     }
 
     fun fetchOrLoadStock(
         context: Context,
         item: DeviceCatalogItem,
+        forceOfficial: Boolean = false,
         logCb: ((String) -> Unit)? = null
     ): ByteArray {
         val cache = stockCacheFile(context, item)
-        if (cache.isFile && cache.length() in 1L..(16L * 1024 * 1024)) {
-            val cached = cache.inputStream().use { FirmwareProbe.readFirmwareInput(it) }
-            if (item.acceptsStock(FirmwareProbe.sha256Hex(cached))) {
-                logCb?.invoke("命中本机原厂固件缓存: ${item.expectedFilename} (${cached.size}B)")
+        if (!forceOfficial) {
+            val cached = readStock(cache)
+            val digest = cached?.let { FirmwareProbe.sha256Hex(it) }.orEmpty()
+            if (cached != null && item.acceptsStock(digest)) {
+                logCb?.invoke("已校验${item.versionLabel(digest)}缓存 ${item.expectedFilename} (${cached.size}B)")
                 return cached
             }
         }
@@ -514,10 +594,15 @@ object FirmwarePatcher {
         for (urlStr in item.urls) {
             try {
                 logCb?.invoke("正在从神牛官网下载原厂固件: $urlStr")
-                val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                val url = URL(urlStr)
+                require(url.protocol == "https" && url.authority in setOf("www.godox.com", "www.godox.com.cn")) {
+                    "仅接受神牛官网 HTTPS 地址"
+                }
+                val conn = (url.openConnection() as HttpURLConnection).apply {
                     connectTimeout = 15_000
                     readTimeout = 45_000
-                    instanceFollowRedirects = true
+                    instanceFollowRedirects = false
+                    useCaches = false
                     setRequestProperty("User-Agent", "OpenFlashStudio-Android/1.0")
                 }
                 val raw = try {
@@ -527,9 +612,9 @@ object FirmwarePatcher {
                 } finally {
                     conn.disconnect()
                 }
-                val extracted = validatedStock(item, raw, item.expectedFilename)
+                val extracted = validatedStock(item, raw, item.expectedFilename, official = true)
                 val sha = FirmwareProbe.sha256Hex(extracted)
-                writeStock(cache, extracted)
+                installStock(cache, item, extracted)
                 logCb?.invoke("官网原厂固件校验通过并已缓存 (${extracted.size}B, SHA256=${sha.take(12)}...)")
                 return extracted
             } catch (e: Throwable) {

@@ -180,7 +180,7 @@ class MainFlash(unittest.TestCase):
 
 def _shoe(model, im, proto, hss, ttl):
     s = load(model).SPEC
-    spec = native.get_spec(model)
+    spec = native.get_spec(model, image_size=len(im))
     hs = spec.hs_spec
     loc = hs.hs_main_va_base - s.base
     hsdata = im[loc : loc + hs.hs_img_size]
@@ -304,7 +304,7 @@ class _Transmitter:
     def __init__(self, model, im, proto=0, ttl=0, mode=0, ident=5, ch=6):
         self.id = model
         self.s = s = load(model).SPEC
-        self.native = t = native.get_spec(model)
+        self.native = t = native.get_spec(model, image_size=len(im))
         u = self.u = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
         for a, l in (
             (0x8000000, 0x200000),
@@ -545,7 +545,7 @@ def _original(device):
     if not path.is_file():
         raise unittest.SkipTest(f"no local firmware for {device}")
     data = path.read_bytes()
-    if hashlib.sha256(data).hexdigest() != info["sha256"]:
+    if hashlib.sha256(data).hexdigest() not in (info["sha256"], info.get("alternate_sha256")):
         raise ValueError(f"{device} image mismatch")
     return data
 

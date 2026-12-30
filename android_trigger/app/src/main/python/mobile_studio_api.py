@@ -109,6 +109,8 @@ def list_devices_json() -> str:
             "ext": ext,
             "version": str(src.get("version") or info.get("stock_version", "")),
             "alternate_stock_sha256": info.get("alternate_sha256", ""),
+            "official_sha256": src.get("sha256", ""),
+            "rar_sha256": list(src.get("rar_sha256") or []),
             "stock_sha256": str(info.get("sha256") or src.get("sha256") or ""),
             "expected_filename": str(src.get("expected_filename") or os.path.basename(img) or f"{did}{ext}"),
             "urls": list(src.get("urls") or []),

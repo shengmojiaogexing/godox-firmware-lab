@@ -25,6 +25,7 @@ sys.path.insert(0, str(ROOT / "keypatch"))
 from verify_x3pro_led_prog import UC_SENTINEL, make_uc
 
 from devices import load
+from families.x3pro_revision import image_spec
 
 
 class Hardware(NamedTuple):
@@ -84,7 +85,7 @@ class Board:
 
     def __init__(self, image, *, device="x3pros", focus=2, extra=False, master=True, english=False, power=130):
         self.hw = hw = BOARDS[device]
-        self.spec = spec = load(device).SPEC
+        self.spec = spec = image_spec(load(device), image)
         if len(image) != spec.image_size:
             raise ValueError(f"Wrong image size for {device}")
         self.APP, self.HAL, self.FB = hw.app, hw.hal, hw.gui + 0x20D40

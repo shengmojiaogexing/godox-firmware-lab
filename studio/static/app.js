@@ -359,7 +359,8 @@
       }
       return '<span class="device-status status-mismatch">' + ico('alert', 13, 'dot') + 'sha256 不匹配</span>';
     }
-    return '<span class="device-status status-ok">' + ico('checkCircle', 13, 'dot') + '固件就绪</span>';
+    return '<span class="device-status status-ok">' + ico('checkCircle', 13, 'dot') +
+      (fw.different_revision ? (dev.id === 'it32r' ? 'Test5 已就绪' : '早期版已就绪') : '固件就绪') + '</span>';
   }
 
   /* 设备分组：引闪器在前，闪光灯在后 */
@@ -368,15 +369,40 @@
     { key: 'flash', label: '闪光灯', icon: 'flash', icoClass: 'ico-flash', kindClass: 'kind-flash' }
   ];
 
-  /* 补丁固件版本号：全系 122 款统一为 V9.1.2（2 位段码屏机内受玻璃位宽所限显示 U-9.1 / U 91） */
-  var SPEEDLITE_ID_RE = /^(v1|v480|v860|v350|tt685|tt350|it30|it32|luxmaster)/;
+  /* 分开展示源文件的版本与补丁版本。 */
   function patchedFwVersion(dev) {
     if (dev && dev.patched_fw_version) return String(dev.patched_fw_version);
     return 'V9.1.2';
   }
-  function isSpeedliteDev(dev) {
-    if (!dev || dev.kind === 'trigger' || dev.kind === 'receiver') return false;
-    return SPEEDLITE_ID_RE.test(String(dev.id || '').toLowerCase());
+  function sourceVersion(dev) {
+    if (!dev) return '';
+    var v = dev.stock_version || (dev.firmware_version !== patchedFwVersion(dev) ? dev.firmware_version : '') || '';
+    return v + (dev.firmware && dev.firmware.different_revision ? (dev.id === 'it32r' ? ' Test5' : ' 早期版') : '');
+  }
+  function sourceStatus(dev) {
+    var fw = dev.firmware || {};
+    return fw.matches ? '已就绪' : (fw.fetchable ? '自动拉取' : '需手动导入');
+  }
+  function cardCapabilities(dev, options) {
+    var ids = options.map(optionIdOf);
+    var tags = [];
+    function tag(text, cls) {
+      tags.push('<span class="device-cap-tag' + (cls ? ' ' + cls : '') + '">' + esc(text) + '</span>');
+    }
+    if (dev.id === 'it32r') {
+      tag('引闪 KEY');
+      tag('7 份 X5 同步');
+      tag(dev.firmware && dev.firmware.different_revision ? 'Test5 · 16 组 · 1/1024' : '原厂功率与 TTL');
+    }
+    if (ids.indexOf('group_controls') >= 0) tag('单组调节');
+    if (ids.indexOf('min_power') >= 0) tag('最低功率可调');
+    else if (ids.indexOf('unlock_1024') >= 0) tag('1/1024 可选');
+    else if (ids.indexOf('unlock_512') >= 0) tag('1/512 可选');
+    if (ids.indexOf('overdrive_level') >= 0 || ids.indexOf('overdrive_11') >= 0) tag('最高功率可调', 'is-od');
+    if (ids.indexOf('anti_replay') >= 0) tag('抗重放可选', 'is-ar');
+    if (ids.indexOf('native_ttl') >= 0 || ids.indexOf('canon_ttl') >= 0) tag('TTL 协议');
+    if (ids.indexOf('led_prog') >= 0) tag('灯光编程');
+    return tags.join('');
   }
 
   /* 刷入后「密钥开关」对照：来自 keypatch/devices/*.py 的补丁语义 */
@@ -454,7 +480,7 @@
     if (!deviceSeriesMatch(dev, state.deviceFilter)) return false;
     var q = String(state.deviceQuery || '').trim().toLowerCase();
     if (!q) return true;
-    var hay = [dev.id, dev.model, dev.name, dev.firmware_version, dev.contributor, dev.notes, dev.kind === 'trigger' ? '引闪器 trigger' : '闪光灯 flash']
+    var hay = [dev.id, dev.model, dev.name, dev.firmware_version, sourceVersion(dev), dev.contributor, dev.notes, dev.kind === 'trigger' ? '引闪器 trigger' : '闪光灯 flash']
       .join(' ').toLowerCase();
     return q.split(/\s+/).every(function (tok) { return hay.indexOf(tok) >= 0; });
   }
@@ -596,13 +622,14 @@
     var isReady = !!(fw.present && fw.matches);
     var isFetchable = !isReady && !!fw.fetchable;
     var needUpload = !isReady && !isFetchable;
-    var isFetchingOne = !!state.fetchingDeviceIds[dev.id] || (state.fetchingFirmware && isFetchable);
+    var isFetchingOne = !!state.fetchingDeviceIds[dev.id] || (state.fetchingFirmware && fw.fetchable);
+    var canSwitch = !!(isReady && dev.stock_digests && dev.stock_digests.length > 1);
     var kindClass = dev.kind === 'trigger' ? 'kind-trigger' : 'kind-flash';
     var icoClass = dev.kind === 'trigger' ? 'ico-trigger' : 'ico-flash';
     var kindIcon = dev.kind === 'trigger' ? ICON.trigger : ICON.flash;
     var devOpts = normalizeDeviceOptions(dev);
     var pVer = patchedFwVersion(dev);
-    var spLit = isSpeedliteDev(dev);
+    var stockVer = sourceVersion(dev);
     return '' +
       '<article class="device-card' + (selected ? ' is-selected' : '') + (needUpload ? ' needs-firmware' : '') + (isFetchable ? ' is-fetchable' : '') + '"' +
       ' data-testid="device-card" data-device-id="' + esc(dev.id) + '"' +
@@ -618,21 +645,14 @@
             '<h3 class="device-model">' + esc(dev.model || dev.name) + '</h3>' +
             '<div class="device-sub">' +
               '<span class="kind-tag ' + kindClass + '">' + deviceKindLabel(dev.kind) + '</span>' +
-              (dev.firmware_version ? '<span class="device-ver mono">' + esc(dev.firmware_version) + '</span>' : '') +
-              '<span class="device-ver-patched mono" title="刷入补丁后的机内显示版本号">→ ' + esc(pVer) + '</span>' +
+              (stockVer ? '<span class="device-ver mono">' + esc(stockVer) + '</span>' : '') +
+              '<span class="device-ver-patched mono" title="OpenFlash 补丁版本">' + (stockVer ? '→ ' : '') + esc(pVer) + '</span>' +
               contribBadgeHtml(dev, false) +
               (devOpts.length ? '<span class="device-opt-tag" title="该设备支持 ' + devOpts.length + ' 项可选固件增强">+' + devOpts.length + ' 增强</span>' : '') +
             '</div>' +
           '</div>' +
         '</div>' +
-        '<div class="device-cap-tags mono">' +
-          '<span class="device-cap-tag">16分组 A-F/0-9</span>' +
-          '<span class="device-cap-tag">ID锁 00–99</span>' +
-          '<span class="device-cap-tag">1/1024</span>' +
-          '<span class="device-cap-tag is-od">1.1/1</span>' +
-          '<span class="device-cap-tag is-ar" title="3 层 SPECK-64/128 抗重放 (12B 白化 · 640us · 频偏 · 独立开关)">抗重放 12B</span>' +
-          (spLit ? '<span class="device-cap-tag">TX/RX·屏蔽光控</span>' : '') +
-        '</div>' +
+        '<div class="device-cap-tags mono">' + cardCapabilities(dev, devOpts) + '</div>' +
         (dev.danger_warning
           ? '<div class="device-danger-banner" role="alert"><strong>' + ico('alert', 13) + ' 警示：</strong>' + esc(dev.danger_warning) + '</div>'
           : '') +
@@ -645,13 +665,15 @@
           '<span class="sha" title="原厂固件 sha256">sha ' + esc(shortSha(fw.sha256 || dev.original_sha256, 10, 8)) + '</span>' +
           (dev.base ? '<span class="device-base">' + esc(dev.base) + '</span>' : '') +
         '</div>' +
-        (isFetchable
+        (isFetchable || canSwitch
           ? '<div class="device-card-actions">' +
               '<button type="button" class="btn btn-soft btn-amber btn-xs device-fetch-one" data-device-id="' + esc(dev.id) + '"' +
+                (canSwitch ? ' data-force="1" title="从官网下载，切换版本前自动保留原文件"' : '') +
                 (isFetchingOne ? ' disabled' : '') + '>' +
-                svg(ICON.cloudDownload) + '<span>' + (isFetchingOne ? '拉取中…' : '立即拉取') + '</span></button>' +
-              '<button type="button" class="btn btn-ghost btn-xs device-upload" data-device-id="' + esc(dev.id) + '">' +
-                svg(ICON.upload) + '<span>手动上传</span></button>' +
+                svg(ICON.cloudDownload) + '<span>' + (isFetchingOne ? '拉取中…' :
+                  (fw.different_revision ? '切换到官网版' : (isReady ? '重新下载' : '立即拉取'))) + '</span></button>' +
+              '<button type="button" class="btn btn-ghost btn-xs device-upload" data-device-id="' + esc(dev.id) + '"' + (isFetchingOne ? ' disabled' : '') + '>' +
+                svg(ICON.upload) + '<span>' + (canSwitch ? '导入另一版' : '手动上传') + '</span></button>' +
             '</div>'
           : (needUpload
             ? '<button type="button" class="btn btn-ghost btn-xs device-upload" data-device-id="' + esc(dev.id) + '">' +
@@ -668,7 +690,7 @@
         toggleDevice(id);
       });
       card.addEventListener('keydown', function (ev) {
-        if (ev.key === ' ' || ev.key === 'Enter') {
+        if (ev.target === card && (ev.key === ' ' || ev.key === 'Enter')) {
           ev.preventDefault();
           toggleDevice(id);
         }
@@ -684,7 +706,7 @@
       if (fetchBtn) {
         fetchBtn.addEventListener('click', function (ev) {
           ev.stopPropagation();
-          fetchSingleFirmware(id);
+          fetchSingleFirmware(id, fetchBtn.getAttribute('data-force') === '1');
         });
       }
       var up = card.querySelector('.device-upload');
@@ -1942,11 +1964,14 @@
     if (!dev) return;
     if (!state.mock && !state.access.allowed) return requireAccess(function () { openUploadModal(dev); });
     openModal(
-      '<div class="modal-head"><h3>上传 ' + esc(dev.model || dev.name) + ' 原厂固件</h3>' +
-        '<p>文件会被校验 sha256（只接受原厂版本），保存在 <code>' + esc((dev.firmware || {}).path || '') + '</code>。</p></div>' +
+      '<div class="modal-head"><h3>导入 ' + esc(dev.model || dev.name) + ' 固件</h3>' +
+        '<p>仅接受已登记的 SHA-256。' +
+        (dev.id === 'it32r' ? '支持神牛原厂与 Test5 两种 V1.02。' : '') +
+        (dev.stock_digests && dev.stock_digests.length > 1 ? '切换时会保留原文件。' : '') +
+        '文件保存在 <code>' + esc((dev.firmware || {}).path || '') + '</code>。</p></div>' +
       '<div class="modal-body">' +
         '<div class="drop-hint" id="upload-drop"><span>' + svg(ICON.upload) + '</span>' +
-          '<strong>选择或拖入原厂 BIN、DFU 或 FRI 文件</strong></div>' +
+          '<strong>选择或拖入 BIN、DFU 或 FRI 文件</strong></div>' +
         '<input type="file" id="upload-file" accept=".bin,.dfu,.fri,application/octet-stream" class="sr-only">' +
         '<p class="modal-error hidden" id="upload-error"></p>' +
       '</div>' +
@@ -1986,9 +2011,9 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/octet-stream', 'X-Filename': encodeURIComponent(file.name) },
         body: reader.result
-      }).then(function () {
+      }).then(function (res) {
         closeModal();
-        toast('success', '固件上传成功', (dev.model || dev.id) + ' 已就位，可以生成固件了。');
+        toast('success', '固件上传成功', (dev.model || dev.id) + ' 已就位。' + (res.backup ? '原文件已备份到 ' + res.backup : ''));
         loadDevices();
       }).catch(function (err) {
         var msg = err.message || '上传失败';
@@ -2018,11 +2043,16 @@
       if (fw.present && fw.matches) ready += 1;
       else if (fw.fetchable) fetchableMissing += 1;
     });
-    if (btn) btn.disabled = !!state.fetchingFirmware;
+    var plan = officialFetchPlan(state.devices);
+    if (btn) {
+      btn.disabled = !!state.fetchingFirmware || !!Object.keys(state.fetchingDeviceIds).length || !plan.ids.length;
+      btn.title = '自动校验 SHA-256，保留通过手动导入选定的其他版本。';
+    }
     if (lbl) {
       lbl.textContent = state.fetchingFirmware
         ? '正在拉取…'
-        : (fetchableMissing > 0 ? ('拉取官方固件 (' + fetchableMissing + ')') : '拉取官方固件');
+        : (fetchableMissing > 0 ? ('补齐官网固件 (' + fetchableMissing + ')') :
+          (plan.ids.length ? '重新下载官网固件 (' + plan.ids.length + ')' : '暂无可下载固件'));
     }
     if (!statusEl) return;
     if (!total && !overrideText) {
@@ -2036,24 +2066,24 @@
       return;
     }
     if (ready === total && total > 0) {
-      statusEl.textContent = '已就绪 ' + ready + '/' + total;
+      statusEl.textContent = '已就绪 ' + ready + '/' + total + (plan.other.length ? ' · 自选版本 ' + plan.other.length : '');
       statusEl.classList.add('is-ok');
     } else if (fetchableMissing > 0) {
       statusEl.textContent = '已就绪 ' + ready + '/' + total + ' · 可自动拉取 ' + fetchableMissing;
       statusEl.classList.add('is-warn');
     } else {
-      statusEl.textContent = '已就绪 ' + ready + '/' + total;
+      statusEl.textContent = '已就绪 ' + ready + '/' + total + ' · 需手动导入 ' + plan.manual.length;
       statusEl.classList.add('is-warn');
     }
   }
 
-  function fetchSingleFirmware(deviceId) {
-    if (!state.mock && !state.access.allowed) return requireAccess(function () { fetchSingleFirmware(deviceId); });
+  function fetchSingleFirmware(deviceId, force) {
+    if (!state.mock && !state.access.allowed) return requireAccess(function () { fetchSingleFirmware(deviceId, force); });
     if (!deviceId || state.fetchingDeviceIds[deviceId] || state.fetchingFirmware) return;
     state.fetchingDeviceIds[deviceId] = true;
     renderDevices();
     updateFwSyncStatus('正在从神牛官网拉取 ' + deviceId + '...', 'busy');
-    apiPost('/api/firmware/fetch', { devices: [deviceId], force: false }).then(function (res) {
+    apiPost('/api/firmware/fetch', { devices: [deviceId], force: !!force }).then(function (res) {
       delete state.fetchingDeviceIds[deviceId];
       var okCnt = Number(res.downloaded || 0) + Number(res.already_ready || 0);
       var failCnt = Number(res.failed || 0);
@@ -2061,70 +2091,73 @@
         if (failCnt > 0) {
           toast('warning', '固件拉取未完全成功', deviceId + ' 拉取失败，可尝试手动上传 .bin。');
         } else {
-          toast('success', '官方固件已就绪', deviceId + (okCnt ? ' 已校验 SHA-256 并写入本地。' : ' 已完成同步。'));
+          var item = (res.results || {})[deviceId] || {};
+          toast('success', '官方固件已就绪', deviceId + (okCnt ? ' 已校验 SHA-256。' : ' 已完成同步。') +
+            (item.backup ? '原文件已备份到 ' + item.backup : ''));
         }
       });
     }).catch(function (err) {
       delete state.fetchingDeviceIds[deviceId];
       renderDevices();
       updateFwSyncStatus();
-      toast('error', '拉取官方固件失败', err.message || '请稍后重试或手动上传 .bin');
+      var item = ((err.data || {}).results || {})[deviceId];
+      toast('error', '拉取官方固件失败', (item && item.error) || err.message || '请稍后重试或手动导入固件');
     });
+  }
+
+  function officialFetchPlan(devices) {
+    var missing = [], refresh = [], manual = [], other = [];
+    devices.forEach(function (dev) {
+      var fw = dev.firmware || {};
+      if (!fw.present || !fw.matches) {
+        (fw.fetchable ? missing : manual).push(dev.id);
+      } else if (fw.different_revision) {
+        // An earlier X3 Pro-N or imported iT32R Test5 is a valid local choice.
+        other.push(dev.id);
+      } else if (fw.fetchable) {
+        refresh.push(dev.id);
+      }
+    });
+    return { ids: missing.length ? missing : refresh, force: !missing.length, manual: manual, other: other };
   }
 
   function autoFetchFirmware() {
     if (!state.mock && !state.access.allowed) return requireAccess(autoFetchFirmware);
-    if (state.fetchingFirmware) return;
-    var missingCount = 0;
-    var fetchableMissing = 0;
-    state.devices.forEach(function (d) {
-      var fw = d.firmware || {};
-      if (!fw.present || !fw.matches) {
-        missingCount += 1;
-        if (fw.fetchable) fetchableMissing += 1;
-      }
-    });
-    if (missingCount === 0) {
-      state.fetchingFirmware = true;
-      updateFwSyncStatus('正在核对固件状态...', 'busy');
-      apiGet('/api/firmware/status').then(function (st) {
-        state.fetchingFirmware = false;
-        state.fwStatus = st;
-        var total = st.total != null ? st.total : state.devices.length;
-        var ready = st.ready != null ? st.ready : total;
-        updateFwSyncStatus('已就绪 ' + ready + '/' + total, ready === total ? 'ok' : 'warn');
-        toast('success', '固件已全部就绪', '已就绪 ' + ready + '/' + total + ' 台设备原厂固件。');
-      }).catch(function () {
-        state.fetchingFirmware = false;
-        updateFwSyncStatus();
-        toast('info', '固件状态同步完成', '当前 ' + state.devices.length + ' 台设备原厂固件均已就绪。');
-      });
+    if (state.fetchingFirmware || Object.keys(state.fetchingDeviceIds).length) return;
+    var plan = officialFetchPlan(state.devices);
+    if (!plan.ids.length) {
+      toast('info', '没有待下载的官网固件', plan.manual.length ? '其余型号需手动导入对应主板的固件。' : '可在设备卡片上切换版本。');
       return;
     }
-
     state.fetchingFirmware = true;
-    updateFwSyncStatus('正在从神牛官网拉取...', 'busy');
+    updateFwSyncStatus((plan.force ? '正在重新下载 ' : '正在补齐 ') + plan.ids.length + ' 款官网固件…', 'busy');
     renderDevices();
-    apiPost('/api/firmware/fetch', { devices: 'missing', force: false }).then(function (res) {
+    return apiPost('/api/firmware/fetch', { devices: plan.ids, force: plan.force }).catch(function (err) {
+      // apiFetch rejects partial batches as well. Keep the successful downloads
+      // and refresh the device list before showing any failures.
+      if (err.data && err.data.results && err.data.failed) return err.data;
+      throw err;
+    }).then(function (res) {
       state.fetchingFirmware = false;
-      var downloaded = Number(res.downloaded || 0);
-      var ready = res.ready != null ? res.ready : state.devices.length;
-      var total = res.total != null ? res.total : state.devices.length;
-      var failed = Number(res.failed || 0);
       return loadDevices().then(function () {
-        updateFwSyncStatus('已就绪 ' + ready + '/' + total, failed === 0 && ready === total ? 'ok' : 'warn');
-        if (failed > 0) {
-          toast('warning', '部分官方固件拉取失败', '本次下载 ' + downloaded + ' 台，失败 ' + failed + ' 台。');
+        var ready = state.devices.filter(function (dev) {
+          return dev.firmware && dev.firmware.present && dev.firmware.matches;
+        }).length;
+        var message = '本次下载 ' + Number(res.downloaded || 0) + ' 款，已就绪 ' + ready + '/' + state.devices.length + '。';
+        if (plan.manual.length) message += '需手动导入 ' + plan.manual.length + ' 款。';
+        if (plan.other.length) message += '保留自选版本 ' + plan.other.length + ' 款。';
+        if (res.failed) {
+          var ids = Object.keys(res.results || {}).filter(function (id) { return !res.results[id].ok; });
+          toast('warning', res.failed + ' 款官网固件下载失败', message + ids.slice(0, 5).join('、'));
         } else {
-          toast('success', '官方固件拉取完成', '新增下载 ' + downloaded + ' 台，当前就绪 ' + ready + '/' + total + '。');
+          toast('success', '官方固件拉取完成', message);
         }
       });
     }).catch(function (err) {
       state.fetchingFirmware = false;
       renderDevices();
       updateFwSyncStatus();
-      var hint = fetchableMissing > 0 ? (err.message || '拉取失败') : '后端暂不支持自动拉取或暂无可拉取镜像';
-      toast('error', '拉取官方固件失败', hint);
+      toast('error', '拉取官方固件失败', err.message || '请重试或手动导入固件');
     });
   }
 
@@ -3002,7 +3035,7 @@
       if (f === 'caveat' && fs.zero_impact) return false;
       if (!q) return true;
       var hay = [
-        d.id, d.name, d.model, d.firmware_version, d.contributor, d.notes,
+        d.id, d.name, d.model, d.firmware_version, sourceVersion(d), d.contributor, d.notes,
         fs.original_impact, fs.toggle,
         fs.added_features.map(function (x) { return x.name + ' ' + x.effect; }).join(' ')
       ].join(' ').toLowerCase();
@@ -3031,7 +3064,7 @@
               '<h3>' + esc(d.name || d.id) + '</h3>' +
               '<span class="pill mono">' + esc(d.id) + '</span>' +
               '<span class="pill">' + esc(kindLabel) + '</span>' +
-              (d.firmware_version ? '<span class="pill mono">' + esc(d.firmware_version) + ' -> V9.1.2</span>' : '') +
+              (sourceVersion(d) ? '<span class="pill mono">' + esc(sourceVersion(d)) + ' → ' + esc(patchedFwVersion(d)) + '</span>' : '') +
               contribBadgeHtml(d, false) +
               impactBadge +
             '</div>' +
@@ -3489,8 +3522,8 @@
             resolve({ ok: true, device: devId, matches: true, sha256: 'mock', size: 0 });
           } else if (p === '/api/android-trigger/info') {
             resolve({
-              ok: true, available: true, version: '4.4.1', filename: 'GodoxX3FloatingTrigger-debug.apk',
-              size: 0, sha256: fakeSha('apk-4.4.1'), download: '/api/android-trigger/apk',
+              ok: true, available: true, version: '4.4.2', filename: 'GodoxX3FloatingTrigger-debug.apk',
+              size: 0, sha256: fakeSha('apk-4.4.2'), download: '/api/android-trigger/apk',
               supports: [
                 'X3 / X2T / XProII 全系 (Type-C USB HID 亚毫秒手机直连引闪)',
                 'X3 Pro 全系 (BLE 蓝牙直连引闪)',
@@ -3768,7 +3801,7 @@
 
   function renderSynergyApk() {
     var apk = state.synergy.apk || {};
-    var ver = apk.version || '4.4.1';
+    var ver = apk.version || '4.4.2';
     var verEl = $('syn-apk-ver');
     var dlEl = $('syn-apk-dl');
     var sizeEl = $('syn-apk-size');
@@ -4558,7 +4591,7 @@
           '<span class="fl-proto-tag ' + protoCls + '">' + esc(proto) + '</span>' +
           '<span class="fl-pick-body">' +
             '<span class="fl-pick-name-row"><span class="fl-pick-name">' + esc(d.model || d.name || d.id) + '</span>' + contribBadgeHtml(d, true) + '</span>' +
-            '<span class="fl-pick-sub">' + esc((d.firmware_version || '') + (d.firmware && d.firmware.matches ? ' · 就绪' : ' · 自动拉取')) + '</span>' +
+            '<span class="fl-pick-sub">' + esc([sourceVersion(d), sourceStatus(d)].filter(Boolean).join(' · ')) + '</span>' +
           '</span>' +
           '<span class="fl-pick-mark">' + ico(inQ ? 'check' : 'plus', 12) + '</span>' +
         '</button>';
@@ -4604,7 +4637,7 @@
       var isDone = !!doneSet[id];
       var matchUsb = matchedSet[id] || null;
       var ready = dev.firmware && dev.firmware.matches;
-      var verTxt = (dev.firmware_version || '') + (ready ? '' : ' · 自动拉取');
+      var verTxt = [sourceVersion(dev), ready ? '' : sourceStatus(dev)].filter(Boolean).join(' · ');
       var caps = flasherEffectiveCapsForDevice(dev);
       var capsHtml = caps.length
         ? ('<div class="fl-q-caps">' + caps.map(function (c) {

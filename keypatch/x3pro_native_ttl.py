@@ -21,7 +21,7 @@ Shadow Flash 环形存储区 0x081EC000..0x081F3FFF 均 0 字节重叠）：
 from __future__ import annotations
 
 import base64
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import hashlib
 import json
 import os
@@ -34,6 +34,7 @@ if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
 from families import ttl_labels, x3_ttl_glyphs  # noqa: E402
+from families.x3pro_revision import N_V114_REISSUE_SIZE, N_V114_REISSUE_SHOE_SHA, N_V114_SHOE_START
 import x3c_canon_ttl  # noqa: E402
 import x3pro_led_prog as _led_prog  # noqa: E402
 
@@ -148,6 +149,7 @@ class HotshoePatchSpec:
     dly0_orig2_hex: str = ""     # 原版 dly0_va 起 2B
     cave2_orig_hex: str = ""     # 原版 cave2_va 起 len(offs) B
     b6_noop_stubs: tuple[int, ...] = ()  # Unicorn 全函数实跑时需 stub 的 GPIO/timer 辅助函数
+    nikon_fp_veto: bool = False  # only the early Nikon B6 reads 0x20000028 to clear HSS
 
 
 @dataclass(frozen=True)
@@ -302,6 +304,36 @@ _NIKON_X3PRON_HS_SPEC = HotshoePatchSpec(
     dly0_orig2_hex="0021",
     cave2_orig_hex=("00bf" * 9) + "00",
     b6_noop_stubs=(0x080024A8, 0x08002B98),
+    nikon_fp_veto=True,
+)
+
+# V1.14 was reissued under the same file name. The new B6 reads the HSS
+# byte directly and deasserts both chip selects before returning. A jump to
+# the final stack pop alone leaves the bus selected, including after NACK.
+_NIKON_V114_REISSUE_HS = replace(
+    _NIKON_X3PRON_HS_SPEC,
+    hs_img_size=N_V114_REISSUE_SIZE - N_V114_SHOE_START,
+    hs_sha256=N_V114_REISSUE_SHOE_SHA,
+    hs_hook_va=0x08004C12,
+    hs_cave_va=0x08004756,
+    b6_fn_va=0x08004BC8,
+    epilog_va=0x08004CDE,
+    hook_orig_hex="43480078",
+    mode0_restore_op="ldrb_add_imm",
+    mode0_restore_delta=0xE3 - 0x5E,
+    epilog_releases_cs=True,
+    spi0_va=0x08004754,
+    spi1_va=0x080047CC,
+    dly0_va=0x08004844,
+    dly1_va=0x08004866,
+    cave2_va=0x08004848,
+    spi0_orig96_hex=(
+        "70b504460025012001f072fa08262ae008211848fef710fa80202040002804d0"
+        "20211448fef787fa03e020211148fef703fa6006040e00bf00bf00bf00bf0821"
+        "0c48fef778fa6806050e10210948fef768fa002801d00120054300bf00bf00bf"
+    ),
+    b6_noop_stubs=(0x080024A8, 0x08002B8C),
+    nikon_fp_veto=False,
 )
 
 _FUJI_X3PROF_HS_SPEC = HotshoePatchSpec(
@@ -683,8 +715,10 @@ X3PRO_NATIVE_TTL_SPECS: dict[str, X3ProNativeTtlSpec] = {
 _VER_ID_TO_DEV_ID = {s.ver_id: s.device_id for s in X3PRO_NATIVE_TTL_SPECS.values()}
 
 
-def get_spec(device_or_ver_id: str) -> X3ProNativeTtlSpec | None:
+def get_spec(device_or_ver_id: str, *, image_size: int | None = None) -> X3ProNativeTtlSpec | None:
     key = _VER_ID_TO_DEV_ID.get(device_or_ver_id, device_or_ver_id)
+    if key == "x3pron" and image_size == N_V114_REISSUE_SIZE:
+        return replace(X3PRO_NATIVE_TTL_SPECS[key], hs_spec=_NIKON_V114_REISSUE_HS)
     return X3PRO_NATIVE_TTL_SPECS.get(key)
 
 
@@ -1462,11 +1496,12 @@ def build_main_native_ttl_injection(nspec: X3ProNativeTtlSpec) -> tuple[bytes, d
     elif nspec.brand_key == "nikon":
         # Nikon 21B: [1]=sync, [2]=is_hss_raw, [3]=iso, [4]=cam_fec, [5..9]=grp0..4, [10..14]=fec0..4,
         #            [15..17]=rawA/B/C, [18]=cam_flags, [19]=eshutter_fp_flag (0x20000028)
-        # 实证 0x08004C22: eshutter_fp_flag == 1 时强制清零 is_hss！
+        # The reissued B6 uses 0xE3 directly. Byte 19 is no longer an HSS veto.
         a.movs(6, 0)
-        a.ldrb(0, 5, 19)             # eshutter_fp_flag
-        a.cmp_imm(0, 1)
-        a.beq("nik_hss_done")
+        if nspec.hs_spec.nikon_fp_veto:
+            a.ldrb(0, 5, 19)
+            a.cmp_imm(0, 1)
+            a.beq("nik_hss_done")
         a.ldrb(0, 5, 2)              # is_hss_raw
         a.cmp_imm(0, 1)
         a.bne("nik_hss_done")
@@ -1963,8 +1998,8 @@ def build_main_native_ttl_injection(nspec: X3ProNativeTtlSpec) -> tuple[bytes, d
     return blob, layout
 
 
-def get_main_layout(device_or_ver_id: str) -> dict | None:
-    sp = get_spec(device_or_ver_id)
+def get_main_layout(device_or_ver_id: str, *, image_size: int | None = None) -> dict | None:
+    sp = get_spec(device_or_ver_id, image_size=image_size)
     if sp is None or sp.hs_spec is None:
         return None
     _blob, layout = build_main_native_ttl_injection(sp)
@@ -2309,7 +2344,7 @@ def overlay_native_ttl(patched: bytes, device_or_ver_id: str, log: list[dict],
                        base: int = 0x08020000,
                        check_led_prog: bool = True) -> bytes:
     """在 keypatch 与 x3pro_led_prog 之后无冲突叠加原版 TTL 双 MCU 补丁，并严格断言 0 字节重叠。"""
-    nspec = get_spec(device_or_ver_id)
+    nspec = get_spec(device_or_ver_id, image_size=len(patched))
     if nspec is None or nspec.hs_spec is None:
         raise ValueError("机型 %s 尚未启用原版 TTL 热靴配置" % device_or_ver_id)
 
@@ -2361,7 +2396,7 @@ def overlay_native_ttl(patched: bytes, device_or_ver_id: str, log: list[dict],
 
 def unpatch_native_ttl(patched: bytes, device_or_ver_id: str, base: int = 0x08020000) -> bytes:
     """精确还原 native_ttl 的全部主控与热靴补丁字节（须在 unpatch_led_prog 之前调用）。"""
-    nspec = get_spec(device_or_ver_id)
+    nspec = get_spec(device_or_ver_id, image_size=len(patched))
     if nspec is None or nspec.hs_spec is None:
         return patched
     nttl_regions, _meta = native_ttl_patched_regions(nspec, orig_image=None, base=base)
@@ -2372,9 +2407,10 @@ def unpatch_native_ttl(patched: bytes, device_or_ver_id: str, base: int = 0x0802
     return bytes(buf)
 
 
-def expected_native_ttl_offsets(device_or_ver_id: str, base: int = 0x08020000) -> set[int]:
+def expected_native_ttl_offsets(device_or_ver_id: str, base: int = 0x08020000, *,
+                                image_size: int | None = None) -> set[int]:
     """返回 native_ttl 产生差异的全部文件偏移集合（含热靴区）。"""
-    nspec = get_spec(device_or_ver_id)
+    nspec = get_spec(device_or_ver_id, image_size=image_size)
     if nspec is None or nspec.hs_spec is None:
         return set()
     nttl_regions, _meta = native_ttl_patched_regions(nspec, orig_image=None, base=base)
@@ -2505,7 +2541,7 @@ def verify_native_ttl_suite(spec, patched: bytes, orig: bytes,
         UC_ARM_REG_LR, UC_ARM_REG_PC, UC_ARM_REG_SP, UC_ARM_REG_CPSR,
     )
 
-    nspec = get_spec(spec.device_id)
+    nspec = get_spec(spec.device_id, image_size=len(patched))
     assert nspec is not None and nspec.hs_spec is not None
     hs = nspec.hs_spec
     base = spec.base
@@ -2598,6 +2634,8 @@ def verify_native_ttl_suite(spec, patched: bytes, orig: bytes,
             m0_rest_ok &= (r_m0["r0"] == hs.mode_ram + hs.mode0_restore_delta and r_m0["r1"] == hs.mode0_restore_r1_imm)
         elif hs.mode0_restore_op == "ldrb_sub_imm":
             m0_rest_ok &= (r_m0["r0"] == r_m0["exp"][18])
+        elif hs.mode0_restore_op == "ldrb_add_imm" and nspec.brand_key == "nikon":
+            m0_rest_ok &= (r_m0["r0"] == r_m0["exp"][1])
         elif hs.mode0_restore_op == "ptr_add_imm_and_r5_sp":
             m0_rest_ok &= (r_m0["r0"] == hs.mode_ram + hs.mode0_restore_delta and r_m0["r5"] == 0x20001800)
 
@@ -2987,18 +3025,19 @@ def verify_native_ttl_suite(spec, patched: bytes, orig: bytes,
                 "Nikon 高ISO(>0x60)不归零(ISO=0x6C->A=0x%02X,C=0x%02X) + HSS无8-bit回绕(rawA=0xA0->0x%02X) + prearm实证"
                 % (iso_a[0] if iso_a else -1, iso_c[0] if iso_c else -1, wr_a[0] if wr_a else -1),
             ))
-            # eshutter_fp_flag (0x20000028) == 1 强制关闭 HSS + cam_fec 生效
+            # Early B6 clears HSS on byte 19. The new B6 takes HSS directly from 0xE3.
             _setup_groups([(1, 0xC0), (0, 0x00), (0, 0x00), (0, 0x00), (0, 0x00)])
             rf_props.clear(); prearm_cnt[0] = 0
-            # is_hss_raw=1 但 eshutter_fp=1 -> 退回 Normal! iso=0x1E, cam_fec=-6(+1EV), rawA=0x36 -> E12=294, diff=12 -> eff=0x88
+            # iso=30, cam_fec=-6, rawA=54 -> E12=294. Biases 282 / 312 give 136 / 116.
             ba_nik_es = _mk_ba([0x0A, 1, 0x1E, 0xFA, 0, 6, 6, 6, 6, 0, 0, 0, 0, 0, 0x36, 0, 0, 0, 1])
             _feed_spi_frame(ba_nik_es)
             es_e5 = [v for g, k, v in rf_props if g == 0x0A and k == 0xE5]
             es_e0 = [v for g, k, v in rf_props if g == 0x50 and k == 0xE0]
             es_e1 = [v for g, k, v in rf_props if g == 0x50 and k == 0xE1]
+            expected = ([0x88], [0x38], [0x3D]) if hs.nikon_fp_veto else ([0x74], [0x39], [0x25])
             out.append((
-                es_e5 == [0x88] and es_e0 == [0x38] and es_e1 == [0x3D] and prearm_cnt[0] == 0,
-                "Nikon eshutter_fp(0x20000028)=1 清零HSS + cam_fec=+1EV 实证: eff=0x%02X hdr=0x%02X b4=0x%02X prearm=%d"
+                (es_e5, es_e0, es_e1) == expected and prearm_cnt[0] == 0,
+                "Nikon HSS 版本分支与机身补偿: eff=0x%02X hdr=0x%02X b4=0x%02X prearm=%d"
                 % (es_e5[0] if es_e5 else -1, es_e0[0] if es_e0 else -1, es_e1[0] if es_e1 else -1, prearm_cnt[0]),
             ))
 

@@ -1,4 +1,6 @@
-# keypatch — 固件原位补丁与验证引擎（V9.1.2-r12）
+# keypatch — 固件原位补丁与验证引擎（V9.1.2-r13）
+
+X3 Pro-N V1.14 和 iT32R V1.02 各登记了两份同名文件。按完整文件 SHA-256 选择处理方式。参见[版本对照和回放测试](../docs/OpenFlash-官方复核-20261231.md)。
 
 > 本引擎为**非官方、非商业的个人开源互操作研究工具**，不收录、不分发任何原版固件。刷写第三方修改固件存在变砖、硬件损坏（尤其是高风险 `1.3/1` 娱乐超频档）及失去官方保修的风险，所有后果均由使用者自行承担。动手前请完整阅读 [`../DISCLAIMER.md`](../DISCLAIMER.md) 与 [`../LEGAL.md`](../LEGAL.md)。
 
@@ -23,6 +25,8 @@
 | `container.py` / `dfuse.py` / `fri.py` | G3 V2.0 容器、ST DfuSe `.dfu` 与 G1 `.fri` 容器编解码 |
 | `selftest.py` | 全注册表或指定机型的多选项变体严格回归自检 |
 | [`verify_x3pro_scan.py`](verify_x3pro_scan.py) | X3 Pro 五个版本的[频道扫描回归与复现方法](../docs/X3Pro频道扫描.md) |
+| [`verify_x3pron.py`](verify_x3pron.py) | X3 Pro-N 双版本热靴、确认与重试、无线快门及 V860II 接收 |
+| [`verify_it32r.py`](verify_it32r.py) | iT32R 原厂版、Test5、七份 X5 子程序及错误输入拒绝 |
 | [群拍、高速同步与 Direct EV TTL](../docs/SHOOT.md) | 98 个发射端的菜单入口、X5 同步、低功率边界和离线验证命令 |
 
 ---

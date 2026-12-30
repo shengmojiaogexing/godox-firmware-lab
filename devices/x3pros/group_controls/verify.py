@@ -9,6 +9,7 @@ from itertools import pairwise, product
 from pathlib import Path
 
 from board import BOARDS, PAGE, ROOT, Board
+from families.x3pro_revision import image_spec
 from families import x3pros_group as layer
 from families import x3pros_group_code as code
 
@@ -44,7 +45,7 @@ def verify_image(raw, options):
     old, _ = dev.apply(raw, KEY, options)
     on = {**options, "group_controls": True}
     new, _ = dev.apply(raw, KEY, on)
-    assert len(new) == len(old) == dev.SPEC.image_size and new == layer.apply(old, [], DEVICE)
+    assert len(new) == len(old) == image_spec(dev, old).image_size and new == layer.apply(old, [], DEVICE)
     restored, checks = layer.verify_and_restore(new, True, DEVICE)
     assert all(ok for ok, _ in checks) and restored == old
     assert new[layer.END-layer.BASE:] == old[layer.END-layer.BASE:]

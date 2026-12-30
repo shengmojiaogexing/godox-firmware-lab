@@ -8,11 +8,124 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+from urllib.parse import urlsplit
 
 import studio.fw_fetcher as fetcher
 
 
 class OfficialSourceTest(unittest.TestCase):
+    def test_registered_downloads_are_pinned_and_board_specific(self):
+        sources = fetcher.get_sources()
+        manual = set(fetcher._device_ids()) - set(sources)
+        self.assertEqual(manual, {"ad100proii", "ad600bm_g3", "v860iin_g3"})
+        for did, source in sources.items():
+            with self.subTest(device=did):
+                mod = fetcher._load_device(did)
+                self.assertIn(source["sha256"], (mod.DEVICE["sha256"], mod.DEVICE.get("alternate_sha256")))
+                self.assertEqual(source["expected_filename"], Path(mod.DEVICE["image"]).name)
+                self.assertTrue(source["urls"])
+                self.assertEqual(bool(source["rar_sha256"]), any(
+                    urlsplit(url).path.lower().endswith(".rar") for url in source["urls"]))
+                for link in [*source["urls"], source["page_url"]]:
+                    self.assertEqual(urlsplit(fetcher._encode_url(link)).scheme, "https")
+        self.assertNotIn("https://www.godox.com.cn/Downloads/Godox_iT32_V1.18.zip", sources["it32_wz"]["urls"])
+        self.assertIn("godox.com/", sources["it32r"]["urls"][0])
+        for invalid in ("http://www.godox.com/file.zip", "https://www.godox.com.example.org/file.zip",
+                        "https://www.godox.com@example.org/file.zip", "file:///test"):
+            with self.assertRaises(ValueError):
+                fetcher._encode_url(invalid)
+
+    def test_force_rechecks_the_server_and_preserves_another_revision(self):
+        early, latest = b"old file" * 1024, b"new file" * 1024
+        first, second = [hashlib.sha256(x).hexdigest() for x in (early, latest)]
+        info = {"id": "camera", "image": "devices/camera/firmware/dual.bin",
+                "sha256": first, "alternate_sha256": second, "firmware_version": "V9.1.2"}
+        module = SimpleNamespace(DEVICE=info)
+        entry = {"urls": ["https://www.godox.com/sample.zip"], "sha256": second, "version": "V1.14"}
+        with tempfile.TemporaryDirectory() as tmp, patch.object(fetcher, "REPO", tmp), \
+                patch.object(fetcher, "_load_device", return_value=module), \
+                patch.object(fetcher, "_load_sources", return_value={"camera": entry}), \
+                patch.object(fetcher, "_download_to_temp") as download:
+            dst = Path(tmp, info["image"])
+            dst.parent.mkdir(parents=True)
+            dst.write_bytes(early)
+            before = fetcher._build_device_status("camera", module, entry)
+            self.assertEqual((before["matches"], before["different_revision"], before["version"]), (True, True, "V1.14"))
+            self.assertEqual(fetcher.fetch_one("camera")["status"], "already_ready")
+            download.assert_not_called()
+            archive = Path(tmp, "test.zip")
+            download.return_value = str(archive), entry["urls"][0]
+            for payload in (b"bad", latest):
+                with zipfile.ZipFile(archive, "w") as z:
+                    z.writestr("renamed.bin", payload)
+                outcome = fetcher.fetch_one("camera", force=True, crawl_fallback=False)
+                self.assertEqual(outcome["ok"], payload == latest)
+                self.assertEqual(dst.read_bytes(), early if payload != latest else latest)
+            self.assertEqual(Path(tmp, outcome["backup"]).read_bytes(), early)
+            self.assertFalse(fetcher._build_device_status("camera", module, entry)["different_revision"])
+            backup = fetcher.install_firmware(str(dst), early, first, info)
+            self.assertEqual(Path(tmp, backup).read_bytes(), latest)
+            self.assertEqual(dst.read_bytes(), early)
+            Path(tmp, outcome["backup"]).write_bytes(b"damaged")
+            with patch.object(fetcher, "_crawl_fallback_urls") as crawl:
+                outcome = fetcher.fetch_one("camera", force=True)
+                self.assertFalse(outcome["ok"])
+                self.assertIn("备份", outcome["error"])
+                self.assertEqual(dst.read_bytes(), early)
+                crawl.assert_not_called()
+
+    def test_changed_rar_does_not_reach_external_unpacker(self):
+        src = fetcher.get_sources()["v860iin"]
+        with tempfile.TemporaryDirectory() as tmp, patch.object(fetcher, "_extract_with_external") as unpack:
+            path = Path(tmp, "firmware.rar")
+            path.write_bytes(b"Rar!\x1a\x07\x00" + b"changed" * 40)
+            with self.assertRaisesRegex(ValueError, "RAR"):
+                fetcher.read_official_archive(str(path), path.name, src, src["sha256"], src["expected_filename"], tmp)
+            unpack.assert_not_called()
+
+    def test_listing_fallback_reaches_page_sixteen_and_prefers_manufacturer_version(self):
+        def page(url, timeout):
+            index = int(url.rsplit("/", 1)[1])
+            return [{"full_title": "X3 Pro-N", "version": "V1.14" if index == 16 else "V9.1.2",
+                     "download_url": "https://www.godox.com/%d.zip" % index}], \
+                   ("https://www.godox.com/%d" % (index+1) if index < 16 else None)
+        with patch.object(fetcher, "_candidate_listing_pages", return_value=["https://www.godox.com/1"]), \
+                patch.object(fetcher, "_fetch_listing_cached", side_effect=page) as request:
+            result = fetcher._crawl_fallback_urls("x3pron", {"model": "X3 Pro-N", "version": "V9.1.2"},
+                                                  {"version": "V1.14"}, set())
+        self.assertEqual(request.call_count, 16)
+        self.assertEqual(result[0], "https://www.godox.com/16.zip")
+
+    def test_listing_recognizes_domestic_suffixes_and_integer_versions(self):
+        page = "https://www.godox.com.cn/firmware-G3/"
+        for title, model, version in (("iT32R_V1.02", "IT32R", "V1.02"),
+                                      ("V1midS_V1.00", "V1MIDS", "V1.00"),
+                                      ("X1R-N 固件 V22", "X1RN", "V22"),
+                                      ("X1T-F 固件 V07", "X1TF", "V07")):
+            with self.subTest(title=title):
+                html = f'<div class="item"><div class="tit">{title}<a href="/file.zip"></a></div></div>'
+                rows, _ = fetcher._parse_listing_page(html, page)
+                self.assertEqual(rows[0]["version"], version)
+                self.assertEqual(fetcher._normalize_model_key(rows[0]["full_title"]), (model, ""))
+
+    def test_fallback_does_not_stop_at_an_identically_named_board(self):
+        sources = fetcher.get_sources()
+        for model, other in (("x1rn", "x1rn_g1"), ("x1rs_g1", "x1rs")):
+            source = sources[model]
+            wrong = sources[other]["urls"][0]
+            moved = "https://www.godox.com.cn/Downloads/new-link.zip"
+            root = source["page_url"]
+            def listing(url, timeout):
+                row = {"full_title": source["title"], "version": source["version"],
+                       "download_url": wrong if url == root else moved}
+                return [row], root + "next" if url == root else None
+            with self.subTest(model=model), patch.object(fetcher, "_fetch_listing_cached", side_effect=listing):
+                meta = fetcher._device_meta(model, fetcher._load_device(model))
+                candidates = fetcher._crawl_fallback_urls(model, meta, source, set(source["urls"]))
+                self.assertEqual(candidates, [moved])
+
     def test_x3pron_source_sha_and_domestic_member_name(self):
         source_path = Path(fetcher.HERE) / "official_sources.json"
         sources = json.loads(source_path.read_text(encoding="utf-8"))

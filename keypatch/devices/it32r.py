@@ -1,5 +1,8 @@
 # -*- coding: utf-8 -*-
-"""Godox iT32R V1.02 —— 基于 T.hiery (@ggssghatsys-beep) Test5 增强基线融合私有密钥与 7 份 X5 同步字。
+"""Godox iT32R V1.02 原厂与 T.hiery Test5 双基线。
+
+官网 V1.02 保留原厂功率、测光与菜单行为，仅叠加引闪 KEY 与 7 份 X5 同步。
+下列增强功能仅适用于用户自行导入的 Test5。
 
 输入基线为 T.hiery 开发的 ``iT32R_V1.02.bin``（``it32r-v1.02-test5`` · commit ``05b370c``）：
 包含 ``1/1024``、主控/从属 16 组 ``A–F/0–9``、左缘快选闪光、下拉菜单提前居中与双列滚轮预设、
@@ -15,8 +18,10 @@ Gr 主控 TTL 快慢拖动、模式定向刷新、``E6`` 补偿从灯同步、�
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import sys
+from dataclasses import replace
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _KEYPATCH_DIR = os.path.dirname(_HERE)
@@ -58,7 +63,7 @@ DEVICE = {
     "options": [],
     "usage": {
         "on": "设置 → 引闪 KEY（Wireless KEY）→ KEY ON",
-        "tip": "由 T.hiery (@ggssghatsys-beep) 开发圆头版 iT32R V1.02 Test5 功能基线（1/1024、16 组、左缘快选、双列预设、TTL 快慢拖动、模式刷新、E6 从灯同步与待机修复）；本工坊在剩余 180 B 空洞无损叠加私有密钥 + 7 份 X5 子固件同步字（支持一键从 T.hiery 仓库拉取基线）",
+        "tip": "由 T.hiery (@ggssghatsys-beep) 开发圆头版 iT32R V1.02 Test5 功能基线（1/1024、16 组、左缘快选、双列预设、TTL 快慢拖动、模式刷新、E6 从灯同步与待机修复）；本工坊在剩余 180 B 空洞无损叠加私有密钥 + 7 份 X5 子固件同步字（此为手动导入的 Test5，官网下载为原厂版）",
         "toggle": "选择 KEY ON 启用私有密钥，选择 KEY OFF 切回标准模式。保留原有选择。",
         "on_state": "CC2500 同步字 = KEY^(ID&0x7F)（保留 CH 与 ID 00–99 双维度隔离），磁吸 X5 自动同步 bit7 与 7 份 X5 子固件",
         "off_state": "恢复标准 50024/(ID+1) 同步字，完整保留 T.hiery 开发的全部 iT32R Test5 增强功能",
@@ -126,11 +131,38 @@ SPEC = IT30ProSpec(
 )
 
 
+OFFICIAL_SPEC = replace(
+    SPEC,
+    file_sha256="42292e1dc1b80e85564af0d586e7eab08a2c671a1c4a756e5d561f5b1a4ddb13",
+    payload_sha256="ffd6a69fff5e685dcc682e54e620e4267628d8b04a5631485046f1e4366edeb9",
+    radio_only=True,
+    power_note="神牛原厂 iT32R V1.02，保持原厂功率、TTL 和高速同步。",
+)
+DEVICE["alternate_sha256"] = OFFICIAL_SPEC.file_sha256
+DEVICE["alternate_profile"] = {
+    "contributor": "",
+    "notes": "神牛官网 iT32R V1.02，支持引闪 KEY 与 7 份 X5 同步。原厂版保留原有功率和 TTL，未集成 Test5 扩展。",
+    "usage": {
+        **DEVICE["usage"],
+        "tip": "官网下载原厂 V1.02。需要 Test5 的 1/1024、16 组和精细 TTL 时，请手动导入对应的 Test5 文件。",
+        "off_state": "恢复标准同步字，保持原厂 iT32R 的功率、TTL 和高速同步。",
+    },
+}
+
+
+def is_official(data: bytes) -> bool:
+    return hashlib.sha256(data).hexdigest() == OFFICIAL_SPEC.file_sha256
+
+
 def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
-    """在 T.hiery 开发的 iT32R V1.02 Test5 基线上叠加私有密钥与 7 份 X5 子固件同步字。"""
-    return apply_spec(SPEC, DEVICE, data, key, options=options)
+    """两个同名版本等长，必须以完整文件校验值选择补丁。"""
+    return apply_spec(OFFICIAL_SPEC if is_official(data) else SPEC, DEVICE, data, key, options=options)
 
 
 def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
     """静态校验 + Unicorn Cortex-M4/M0 全路径验证（含 7 份 X5 子固件）。"""
-    return verify_spec(SPEC, DEVICE, patched, key, options=options)
+    # Test5 code starts here, factory space remains erased. This selects the
+    # verifier only. It must still reconstruct the exact payload and container.
+    marker = 0x0809C350 - BASE
+    spec = OFFICIAL_SPEC if patched[marker:marker + 4] == b"\xff" * 4 else SPEC
+    return verify_spec(spec, DEVICE, patched, key, options=options)

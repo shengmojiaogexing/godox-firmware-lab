@@ -147,7 +147,11 @@ class FlashStudioActivity : AppCompatActivity() {
 
     private val pickStockFwLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? -> if (uri != null) importStockFirmware(uri) }
+    ) { uri: Uri? ->
+        val meta = importStockTarget
+        importStockTarget = null
+        if (uri != null && meta != null) importStockFirmware(meta, uri)
+    }
 
     // 选择包含口令的 txt/key 文件：按原始字节 SHA-256 前 128 位派生 AR 密钥并自动填入。
     private val pickArSecretLauncher = registerForActivityResult(
@@ -468,7 +472,7 @@ class FlashStudioActivity : AppCompatActivity() {
         renderFilterChips()
 
         col.addView(TextView(this).apply {
-            text = "轻点卡片勾选设备（可多选）；长按卡片可导入离线原厂固件"
+            text = "轻点卡片选择设备，长按可导入固件或切换已登记的版本"
             textSize = 11f
             setTextColor(Color.parseColor(CyberUi.MUTED))
             setPadding(CyberUi.dp(2), 0, 0, CyberUi.dp(8))
@@ -1032,9 +1036,7 @@ class FlashStudioActivity : AppCompatActivity() {
                     refreshAllUi()
                 }
                 setOnLongClickListener {
-                    importStockTarget = meta
-                    Toast.makeText(this@FlashStudioActivity, "选择 ${meta.model} 原厂固件文件", Toast.LENGTH_SHORT).show()
-                    pickStockFwLauncher.launch(arrayOf("*/*"))
+                    authorizeAction { if (activeStep == 0) chooseStockSource(meta) }
                     true
                 }
             }
@@ -1367,21 +1369,72 @@ class FlashStudioActivity : AppCompatActivity() {
         }
     }
 
-    private fun importStockFirmware(uri: Uri) {
-        val item = importStockTarget ?: return
-        importStockTarget = null
+    private fun chooseStockSource(meta: MobileKeypatchBridge.FullDeviceMeta) {
+        fun pickLocal() {
+            importStockTarget = meta
+            pickStockFwLauncher.launch(arrayOf("*/*"))
+        }
+        val item = meta.toCatalogItem()
+        if (item.alternateStockSha256.isBlank()) return pickLocal()
+        val intentId = accessRequest
         worker.execute {
-            try {
-                val fname = queryDisplayName(uri)
-                appendLog("导入 ${item.model} 原厂固件: $fname")
-                val raw = contentResolver.openInputStream(uri)?.use { FirmwareProbe.readFirmwareInput(it, 64 * 1024 * 1024) }
-                    ?: throw IllegalStateException("无法读取文件")
-                FirmwarePatcher.saveImportedStock(this, item.toCatalogItem(), raw, fname)
-                appendLog("${item.model} 原厂固件校验通过并已缓存")
-                runOnUiThread { renderDeviceGrid(); Toast.makeText(this, "${item.model} 原厂固件已缓存", Toast.LENGTH_SHORT).show() }
-            } catch (e: Throwable) {
-                appendLog("导入原厂失败: ${e.message}")
-                runOnUiThread { Toast.makeText(this, "校验失败: ${e.message}", Toast.LENGTH_LONG).show() }
+            val state = runCatching { FirmwarePatcher.stockRevisions(this, item) }
+            runOnUiThread {
+                if (intentId != accessRequest || activeStep != 0 || busyFlag.get() ||
+                    !lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) return@runOnUiThread
+                val (current, backups) = state.getOrElse {
+                    Toast.makeText(this, "读取缓存失败 ${it.message}", Toast.LENGTH_LONG).show()
+                    return@runOnUiThread
+                }
+                val label = if (current.isEmpty()) "尚未缓存" else item.versionLabel(current)
+                val choices = listOf("导入本地文件", "下载官网版并保留旧版") +
+                    backups.map { "恢复已备份的${item.versionLabel(it)}" }
+                AlertDialog.Builder(this).setTitle("${meta.model} · $label")
+                    .setItems(choices.toTypedArray()) { _, index ->
+                        when (index) {
+                            0 -> pickLocal()
+                            1 -> changeStock(meta) {
+                                FirmwarePatcher.fetchOrLoadStock(this, item, forceOfficial = true) { appendLog(it) }
+                            }
+                            else -> changeStock(meta) { FirmwarePatcher.restoreStock(this, item, backups[index - 2]) }
+                        }
+                    }.setNegativeButton("取消", null).show()
+            }
+        }
+    }
+
+    private fun importStockFirmware(meta: MobileKeypatchBridge.FullDeviceMeta, uri: Uri) {
+        changeStock(meta) {
+            val fname = queryDisplayName(uri)
+            val raw = contentResolver.openInputStream(uri)?.use { FirmwareProbe.readFirmwareInput(it, 64 * 1024 * 1024) }
+                ?: throw IllegalStateException("无法读取文件")
+            FirmwarePatcher.saveImportedStock(this, meta.toCatalogItem(), raw, fname)
+        }
+    }
+
+    private fun changeStock(meta: MobileKeypatchBridge.FullDeviceMeta, load: () -> ByteArray) {
+        if (activeStep != 0 || checkingAccess || !busyFlag.compareAndSet(false, true)) return
+        refreshAllUi()
+        tvBottomHint.text = "正在校验 ${meta.model} 固件…"
+        worker.execute {
+            val result = runCatching { meta.toCatalogItem().versionLabel(FirmwareProbe.sha256Hex(load())) }
+            runOnUiThread {
+                busyFlag.set(false)
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                val message = result.fold(onSuccess = { version ->
+                    // Previously generated files can now have a different stock base.
+                    firmwareSelection++
+                    generatedList.clear()
+                    currentFirmware = null
+                    pendingExportTarget = null
+                    cbManualConfirm.isChecked = false
+                    renderGeneratedList()
+                    renderDeviceGrid()
+                    "${meta.model} $version 已校验并缓存"
+                }, onFailure = { "切换固件失败 ${it.message}" })
+                appendLog(message)
+                Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                refreshAllUi()
             }
         }
     }

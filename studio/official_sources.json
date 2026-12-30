@@ -4,7 +4,7 @@
       "https://www.godox.com/static/upload/other/20220823/1661241584478217.zip",
       "https://www.godox.com.cn/static/upload/other/20220823/1661242199590630.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_3/",
+    "page_url": "https://www.godox.com/firmware-flash_4/",
     "expected_filename": "AD100pro_V1.2.bin",
     "sha256": "3a3d3b917615bb20339f6c355ebe66d8d94e8199509c1e820007542c1ebf4e7c",
     "version": "V1.2",
@@ -15,7 +15,7 @@
       "https://www.godox.com/static/upload/other/20240527/1716792526822984.zip",
       "https://www.godox.com.cn/static/upload/other/20240527/1716792367912567.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_3/",
+    "page_url": "https://www.godox.com/firmware-flash_4/",
     "expected_filename": "AD200pro_V1.60.bin",
     "sha256": "fc0f77f1eb1c9f9d6f1f96d15daa5722ae33a57fceffe1da02739530dd798bd0",
     "version": "V1.60",
@@ -26,7 +26,7 @@
       "https://www.godox.com/static/upload/other/20240527/1716792481191376.zip",
       "https://www.godox.com.cn/static/upload/other/20240527/1716792268606958.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_3/",
+    "page_url": "https://www.godox.com/firmware-flash_4/",
     "expected_filename": "AD200pro_V1.60_VerA.bin",
     "sha256": "7cf66503f996e45348538b43aacb081bf2448d34e5cb02e8086c5cdfba7b7b2a",
     "version": "V1.60",
@@ -37,7 +37,7 @@
       "https://www.godox.com/Downloads/Godox_Firmware_AD200_V2.6.zip",
       "https://www.godox.com.cn/Downloads/Godox_Firmware_AD200_V2.6.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_3/",
+    "page_url": "https://www.godox.com/firmware-flash_4/",
     "expected_filename": "AD200 V2.6.dfu",
     "sha256": "aafad9dc8fc739c1681ad473366bdd10b36ffa1fac91737218f0cf133a1b4af2",
     "version": "V2.6",
@@ -48,7 +48,7 @@
       "https://www.godox.com/Downloads/Godox_AD200ProII_V1.05.zip",
       "https://www.godox.com.cn/Downloads/Godox_AD200ProII_V1.05.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_3/",
+    "page_url": "https://www.godox.com/firmware-flash_4/",
     "expected_filename": "AD200ProII_V1.05.bin",
     "sha256": "30783860ede87b4bd30678cf820a8f2f6e0d8bc505344d42de1d3561c69f400b",
     "version": "V1.05",
@@ -59,7 +59,7 @@
       "https://www.godox.com/Downloads/Godox_AD300pro_V1.3.zip",
       "https://www.godox.com.cn/Downloads/Godox_AD300pro_V1.3.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_4/",
+    "page_url": "https://www.godox.com/firmware-flash_5/",
     "expected_filename": "AD300pro_V1.30.bin",
     "sha256": "e3be6a63581adb2b3d3225286706ee14d185f8a8ddd18c50ea50069a98765932",
     "version": "V1.30",
@@ -70,7 +70,7 @@
       "https://www.godox.com/Downloads/Godox_Firmware_AD300ProII_V1.05.zip",
       "https://www.godox.com.cn/Downloads/Godox_Firmware_AD300ProII_V1.05.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_2/",
+    "page_url": "https://www.godox.com/firmware-flash_3/",
     "expected_filename": "AD300ProII_App_V1_05.bin",
     "sha256": "04ce6640f12da299bb205165900fa09228f5352e26184bef778b267fa5a718b3",
     "version": "V1.05",
@@ -81,7 +81,7 @@
       "https://www.godox.com/Downloads/Godox_AD400pro_V1.5.zip",
       "https://www.godox.com.cn/Downloads/Godox_AD400pro_V1.5.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_4/",
+    "page_url": "https://www.godox.com/firmware-flash_5/",
     "expected_filename": "AD400pro_V1.50.bin",
     "sha256": "7eea75d17dea9d0ab8345ea4410148305ffb755b241132e3c5facd936a429dcb",
     "version": "V1.50",
@@ -92,7 +92,7 @@
       "https://www.godox.com/Downloads/Godox_Firmware_AD400ProII_V1.21.zip",
       "https://www.godox.com.cn/Downloads/Godox_Firmware_AD400ProII_V1.21.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_4/",
+    "page_url": "https://www.godox.com/firmware-flash_5/",
     "expected_filename": "AD400ProII_APP_v1.21.bin",
     "sha256": "627081f7e06caa2a66120f9f0628823779b3197beb33c6118ca295f22f129112",
     "version": "V1.21",
@@ -103,7 +103,7 @@
       "https://www.godox.com/Downloads/Godox_AD600pro_V1.9.zip",
       "https://www.godox.com.cn/Downloads/Godox_AD600pro_V1.9.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_4/",
+    "page_url": "https://www.godox.com/firmware-flash_5/",
     "expected_filename": "AD600pro_V1.90.dfu",
     "sha256": "c5ee8043cb2dc86ae2c54558820f21cc44d4b80067bd462a22e72687e72649ac",
     "version": "V1.9",
@@ -114,7 +114,7 @@
       "https://www.godox.com/Downloads/Godox_AD600ProII_V1.13.zip",
       "https://www.godox.com.cn/Downloads/Godox_AD600ProII_V1.13.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_4/",
+    "page_url": "https://www.godox.com/firmware-flash_5/",
     "expected_filename": "AD600PROII_v1.13.bin",
     "sha256": "388518e9d8ef666dde5d36d8a70aa2038ee50ba535705c0390284a6fd3868c0e",
     "version": "V1.13",
@@ -125,7 +125,7 @@
       "https://www.godox.com/Downloads/Godox_AD600BMII_V1.06.zip",
       "https://www.godox.com.cn/Downloads/Godox_AD600BMII_V1.06.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_5/",
+    "page_url": "https://www.godox.com/firmware-flash_6/",
     "expected_filename": "AD600BMII_v1.06_App.bin",
     "sha256": "3ef3f07671c04d146811e4366a9d52df0587607b08c1febd9ea610e2048233e0",
     "version": "V1.06",
@@ -136,9 +136,10 @@
       "https://www.godox.com/static/upload/other/20211126/1637912231413878.rar",
       "https://www.godox.com.cn/static/upload/other/20211126/1637912231413878.rar"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_5/",
+    "page_url": "https://www.godox.com/firmware-flash_6/",
     "expected_filename": "AD600_V2.6.fri",
     "sha256": "2fc705b51231f3d3305272c7c5c4defefe2eebcf111c4a1afb015dd776571f47",
+    "rar_sha256": ["e40de3859eff277e2512539699cb1e90ed19f07d05a6a5222cab5d5262714e29"],
     "version": "V2.6",
     "title": "AD600/AD600B Firmware V2.6"
   },
@@ -147,9 +148,10 @@
       "https://www.godox.com/static/upload/other/20211126/1637912389467296.rar",
       "https://www.godox.com.cn/static/upload/other/20211126/1637912389467296.rar"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_6/",
+    "page_url": "https://www.godox.com/firmware-flash_7/",
     "expected_filename": "AD600M_V1.9.fri",
     "sha256": "1676a2008487bd7260e7eb728087982a698911c6f2a806c7249d984fd0c2daba",
+    "rar_sha256": ["bcb6f1af67cbef0894a00d8256910dba920474817b43e569d0c87b580d4de622"],
     "version": "V1.9",
     "title": "AD600M/AD600BM Firmware V1.9"
   },
@@ -158,7 +160,7 @@
       "https://www.godox.com/static/upload/other/20220823/1661242063657728.zip",
       "https://www.godox.com.cn/static/upload/other/20220823/1661242497847578.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_5/",
+    "page_url": "https://www.godox.com/firmware-flash_6/",
     "expected_filename": "AD1200pro_V1.2.bin",
     "sha256": "10568f9f98dbfc638e5bbcd916a31cb24edea0664e80c1e0c6ee4e0df5c44d98",
     "version": "V1.2",
@@ -169,7 +171,7 @@
       "https://www.godox.com/Downloads/Godox_Firmware_P2400_V2.7.zip",
       "https://www.godox.com.cn/Downloads/Godox_Firmware_P2400_V2.7.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_2/",
+    "page_url": "https://www.godox.com/firmware-flash_3/",
     "expected_filename": "P2400_GODOX_V2.7.bin",
     "sha256": "fab545092583fc6bcd3ac5f5cb7436c9baf94b5a84d4654073477d89d387f4b3",
     "version": "V2.7",
@@ -180,9 +182,10 @@
       "https://www.godox.com/static/upload/other/20211126/1637911811586696.rar",
       "https://www.godox.com.cn/static/upload/other/20211126/1637911811586696.rar"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_5/",
+    "page_url": "https://www.godox.com/firmware-flash_6/",
     "expected_filename": "AD360IIC_V2.8.fri",
     "sha256": "a40b992962207b1e6d80ede3b38e2e6df62ed6e88b148400f45c4c219893763a",
+    "rar_sha256": ["9d24be76a33205e2cfd49d952a088f77e6d1f7ef4fb960ed09c7947961bf3334"],
     "version": "V2.8",
     "title": "AD360II-C Firmware V2.8"
   },
@@ -191,9 +194,10 @@
       "https://www.godox.com/static/upload/other/20211126/1637911930112318.rar",
       "https://www.godox.com.cn/static/upload/other/20211126/1637911930112318.rar"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_5/",
+    "page_url": "https://www.godox.com/firmware-flash_6/",
     "expected_filename": "AD360IIN_V2.7.fri",
     "sha256": "ae5c07cf2b49d259793d620ca7accfeb8a9703d906826a85347966b1e22e56ad",
+    "rar_sha256": ["12e6c008e8dbc72125495451edffc9a1b734d7b2c95054ad472e3e980efb69d6"],
     "version": "V2.7",
     "title": "AD360II-N Firmware V2.7"
   },
@@ -392,6 +396,7 @@
     "page_url": "https://www.godox.com/firmware-control-system_9/",
     "expected_filename": "Xpro-C V2.0.dfu",
     "sha256": "acdc5215076dde18bd245b13934c58b737f42ece7f2e20cc184329b38a4408ea",
+    "rar_sha256": ["e1b6fbbea65eefa35c8c0dcfe30091a2fec52c7d85ccd7f4e5a7d99bbf4f2b98"],
     "version": "V2.0",
     "title": "Xpro-C Firmware V2.0"
   },
@@ -403,6 +408,7 @@
     "page_url": "https://www.godox.com/firmware-control-system_9/",
     "expected_filename": "Xpro-N V1.7.dfu",
     "sha256": "f5e163b2abe5ed33eb8faeb3e2e99d44ff492111bec7f8c2a13ba4b5a324737c",
+    "rar_sha256": ["7b3a22b46fb1dbbb21175c678a1e5e6ad233eb17f3ef3fee135c402b217bbfef"],
     "version": "V1.7",
     "title": "Xpro-N Firmware V1.7"
   },
@@ -414,6 +420,7 @@
     "page_url": "https://www.godox.com/firmware-control-system_10/",
     "expected_filename": "Xpro-S V1.3.dfu",
     "sha256": "67317bc335b66333e466a87cb4b3a01640a1a938ef58409cba8f67e3884e03f7",
+    "rar_sha256": ["1df9ae0e2544c4c362c8dafe87f78759e4b8b8e452d400dbf51138335aad0ac5"],
     "version": "V1.3",
     "title": "Xpro-S Firmware V1.3"
   },
@@ -425,6 +432,7 @@
     "page_url": "https://www.godox.com/firmware-control-system_10/",
     "expected_filename": "XproF V1.3.dfu",
     "sha256": "152c655cd02088fe40d2077cd2fc8972864dc474af943043f080e62efeff5f9f",
+    "rar_sha256": ["b0399ef045c4e9a7b72fe65c5066195e3c827b5eade334a03638391ddc40288a"],
     "version": "V1.3",
     "title": "Xpro-F Firmware V1.3"
   },
@@ -436,6 +444,7 @@
     "page_url": "https://www.godox.com/firmware-control-system_10/",
     "expected_filename": "XproO V1.3.dfu",
     "sha256": "33b08ed78dbd937680dbc6477c387c07653361c3148bfbef0984931c759d3d3a",
+    "rar_sha256": ["982675957d135193a229e96ecd5f09ee1fdf31fabe29aa1404b1faa26944410b"],
     "version": "V1.3",
     "title": "Xpro-O Firmware V1.3"
   },
@@ -447,6 +456,7 @@
     "page_url": "https://www.godox.com/firmware-control-system_10/",
     "expected_filename": "XproP_V1.2.bin",
     "sha256": "771f2fa6ee2ee073caf34f4b192deee2992bb6f3420800f82ee41ebd62dd0922",
+    "rar_sha256": ["dc3c0afa849a3e15302610e66e693f059c5b3ebd6d8c87a774976b0b32ceb2d0"],
     "version": "V1.2",
     "title": "Xpro-P Firmware V1.2"
   },
@@ -568,6 +578,7 @@
     "page_url": "https://www.godox.com/firmware-control-system_2/",
     "expected_filename": "X1T-C_V27.fri",
     "sha256": "a7cc725f0348a013b4255d6e89c6732076720f747b468e93a01958361547c21b",
+    "rar_sha256": ["d1ae0d81ce2a635ee24e610c89aefce31cc1081673823e26db9c1cfde3cad5d0"],
     "version": "V27",
     "title": "X1T-C Firmware V27"
   },
@@ -579,6 +590,7 @@
     "page_url": "https://www.godox.com/firmware-control-system_2/",
     "expected_filename": "X1T-N_V25.fri",
     "sha256": "e158589b9d21e832ba90ee9a6f83bcd17b5a8558f5cc04181295da9d4636aba8",
+    "rar_sha256": ["5cd1eb741f3ef001305c29a29dc4618a0e30d3da91a6315d220e1d584f71ee93"],
     "version": "V25",
     "title": "X1T-N Firmware V25"
   },
@@ -601,6 +613,7 @@
     "page_url": "https://www.godox.com.cn/firmware-G2/",
     "expected_filename": "X1T-F_V07.dfu",
     "sha256": "d86a43c563d9601d274018973dc958f720ea63f52bfcdb20fe794b49a8fde8b7",
+    "rar_sha256": ["444e6767bb84dde2d15767d4f8166898f42da61b8b2b38dec73a0149f19b30e8"],
     "version": "V07",
     "title": "X1TF 固件 V07"
   },
@@ -612,6 +625,7 @@
     "page_url": "https://www.godox.com/firmware-control-system_3/",
     "expected_filename": "X1T-O_V06.dfu",
     "sha256": "c435539eca682f2ebfcc59cea08c34be07724fad0933604f2a86913167dbc0e1",
+    "rar_sha256": ["68d5e48fb6dce0b54accc2fd6d32dfc40725e503e7f179f52769fa5b0c6f39df"],
     "version": "V06",
     "title": "X1T-O Firmware V06"
   },
@@ -623,6 +637,7 @@
     "page_url": "https://www.godox.com/firmware-control-system_4/",
     "expected_filename": "X1R-C_V26.bin",
     "sha256": "caceafa3695ecb6ca02743c80350d5d852974fde5c0556ef4985a9f89bc95559",
+    "rar_sha256": ["dafdabd4fa14a2ac3aee8cd7783a236c3466cba66a929a36bf62417005589466"],
     "version": "V26",
     "title": "X1R-C Firmware V26"
   },
@@ -634,6 +649,7 @@
     "page_url": "https://www.godox.com/firmware-control-system_4/",
     "expected_filename": "X1R-N_V22.bin",
     "sha256": "7acda1a174715e2d04ccd3eacf6c26eac6857e811865bfdf08edc2c929833c82",
+    "rar_sha256": ["11d7317635ff53c0ed4a71fe5fbe1fc2c3f4dd74b37ea5eef1c692f4228f247b"],
     "version": "V22",
     "title": "X1R-N Firmware V22"
   },
@@ -645,6 +661,7 @@
     "page_url": "https://www.godox.com/firmware-control-system_4/",
     "expected_filename": "X1R-S_V05.bin",
     "sha256": "fd9a48f69b6df59f99df97c803e767b6101a57ebb2856394e54d1c677bf913f3",
+    "rar_sha256": ["37396dd126cccbdb4cca644c409fc1e02ac08aa43d93cecf209f15910f6ba065"],
     "version": "V05",
     "title": "X1R-S Firmware V05"
   },
@@ -656,6 +673,7 @@
     "page_url": "https://www.godox.com/firmware-control-system_2/",
     "expected_filename": "X1R-C_V18.fri",
     "sha256": "3ee7b9e7d5468dfe3f3622e86d688012f5d4df963250508172306502829179a6",
+    "rar_sha256": ["e50323dd0b7ad033654b0ce008207b1de7a431459c4337e9a99303ce5e946301"],
     "version": "V18",
     "title": "X1R-C Firmware V18.1"
   },
@@ -678,6 +696,7 @@
     "page_url": "https://www.godox.com/firmware-control-system_3/",
     "expected_filename": "X1R_S_V05.fri",
     "sha256": "140da97b37c5c18380bddf50510c6fab235fa191a95cbb7b6b818d83383b76d0",
+    "rar_sha256": ["38ac7969c4751b9f7f60e89309ec90fb24d27ae9b5ca6ac9f5983b3374647ca1"],
     "version": "V05",
     "title": "X1R-S Firmware V05"
   },
@@ -708,7 +727,7 @@
       "https://www.godox.com/Downloads/Godox_V1C_V2.0.zip",
       "https://www.godox.com.cn/Downloads/Godox_V1C_V2.0.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_7/",
+    "page_url": "https://www.godox.com/firmware-flash_8/",
     "expected_filename": "V1C_V2.0.bin",
     "sha256": "4435dda84903cb97cfaf34f7eeb15ecb6168771d60b57da1c346e6a9ca36edfb",
     "version": "V2.0",
@@ -719,7 +738,7 @@
       "https://www.godox.com/static/upload/other/20220823/1661243517834793.zip",
       "https://www.godox.com.cn/static/upload/other/20220823/1661243732170320.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_7/",
+    "page_url": "https://www.godox.com/firmware-flash_8/",
     "expected_filename": "V1S_V1.8.bin",
     "sha256": "87a0600046e1b7c2198a7ac8fac15959bb3a5d582edf44d8e0df38706dcb917a",
     "version": "V1.8",
@@ -730,7 +749,7 @@
       "https://www.godox.com/static/upload/other/20220823/1661243476231974.zip",
       "https://www.godox.com.cn/static/upload/other/20220823/1661243696893795.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_7/",
+    "page_url": "https://www.godox.com/firmware-flash_8/",
     "expected_filename": "V1N_V1.6.bin",
     "sha256": "496a4b867e2e455ae228874229e45d6fa7b6478d0cd4ebaa7040f77ba2f0365b",
     "version": "V1.6",
@@ -741,7 +760,7 @@
       "https://www.godox.com/static/upload/other/20220823/1661243553226698.zip",
       "https://www.godox.com.cn/static/upload/other/20220823/1661243783155073.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_8/",
+    "page_url": "https://www.godox.com/firmware-flash_9/",
     "expected_filename": "V1F_V1.3.bin",
     "sha256": "8b84e5b631df274f7314271cf82419aabd8524e073a031bc1d94c2b32e76fe22",
     "version": "V1.3",
@@ -752,7 +771,7 @@
       "https://www.godox.com/static/upload/other/20220823/1661243582324284.zip",
       "https://www.godox.com.cn/static/upload/other/20220823/1661243810644035.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_8/",
+    "page_url": "https://www.godox.com/firmware-flash_9/",
     "expected_filename": "V1O_V1.3.bin",
     "sha256": "9ed1c310f4f398a5bd55e9a0832f3e75fc84bc206eb8ea6f2cb80093c2acd2fe",
     "version": "V1.3",
@@ -763,9 +782,10 @@
       "https://www.godox.com/static/upload/other/20220117/1642413602248798.rar",
       "https://www.godox.com.cn/static/upload/other/20220321/1647845275216589.rar"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_8/",
+    "page_url": "https://www.godox.com/firmware-flash_9/",
     "expected_filename": "V1P_V1.2.bin",
     "sha256": "d2a1604af8125606d7cff46a4b6775be6263ef036e02f295ea562e4d957fe3e4",
+    "rar_sha256": ["a06bf065c70cdb7738c04fc302f0acd7826d6349066e1331eeb793b4d2ce6c44"],
     "version": "V1.2",
     "title": "V1P Firmware V1.2"
   },
@@ -774,7 +794,7 @@
       "https://www.godox.com/Downloads/Godox_Firmware_V1Pro-C_V1.2.zip",
       "https://www.godox.com.cn/Downloads/Godox_Firmware_V1Pro-C_V1.2.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_6/",
+    "page_url": "https://www.godox.com/firmware-flash_7/",
     "expected_filename": "V1Cpro_V1.2.bin",
     "sha256": "613ab0834694c34cd0802a12e11c9885be0d69df4b96006a5a9487f8e02c110c",
     "version": "V1.2",
@@ -785,7 +805,7 @@
       "https://www.godox.com/Downloads/Godox_Firmware_V1Pro-N_V1.2.zip",
       "https://www.godox.com.cn/Downloads/Godox_Firmware_V1Pro-N_V1.2.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_6/",
+    "page_url": "https://www.godox.com/firmware-flash_7/",
     "expected_filename": "V1Npro_V1.2.bin",
     "sha256": "00cf8eb8e143bd594aed736428ba3bdc80d0488c5d2f04c08b86c714a9f8b024",
     "version": "V1.2",
@@ -796,7 +816,7 @@
       "https://www.godox.com/Downloads/Godox_Firmware_V1Pro-S_V1.2.zip",
       "https://www.godox.com.cn/Downloads/Godox_Firmware_V1Pro-S_V1.2.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_6/",
+    "page_url": "https://www.godox.com/firmware-flash_7/",
     "expected_filename": "V1Spro_V1.2.bin",
     "sha256": "c655d98f744b362841219841fff869f2ff57053be6ff721c7298da0c7f7ce92a",
     "version": "V1.2",
@@ -807,7 +827,7 @@
       "https://www.godox.com/Downloads/Godox_Firmware_V1Pro-F_V1.1.zip",
       "https://www.godox.com.cn/Downloads/Godox_Firmware_V1Pro-F_V1.1.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_7/",
+    "page_url": "https://www.godox.com/firmware-flash_8/",
     "expected_filename": "V1Fpro_V1.1.bin",
     "sha256": "7fed345cacb3767304f99e1cce362cabf7c48f4ee8349ebbf2e5592b8bd32aee",
     "version": "V1.1",
@@ -818,7 +838,7 @@
       "https://www.godox.com/Downloads/Godox_Firmware_V1Pro-O_V1.1.zip",
       "https://www.godox.com.cn/Downloads/Godox_Firmware_V1Pro-O_V1.1.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_7/",
+    "page_url": "https://www.godox.com/firmware-flash_8/",
     "expected_filename": "V1Opro_V1.1.bin",
     "sha256": "dbb35727149594c62957659e3d423aa5689eb3517e3b4a2a4d4e5305f9d90e67",
     "version": "V1.1",
@@ -829,7 +849,7 @@
       "https://www.godox.com/Downloads/Godox_Firmware_V100C_V1.11.zip",
       "https://www.godox.com.cn/Downloads/Godox_Firmware_V100C_V1.11.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_8/",
+    "page_url": "https://www.godox.com/firmware-flash_9/",
     "expected_filename": "V100C_V1.11.bin",
     "sha256": "a3a3107a7198eca7a5b642b299f27e99ccb7f002c29e19f21b48f1b22def75cd",
     "version": "V1.11",
@@ -840,7 +860,7 @@
       "https://www.godox.com/Downloads/Godox_Firmware_V100N_V1.05.zip",
       "https://www.godox.com.cn/Downloads/Godox_Firmware_V100N_V1.05.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_8/",
+    "page_url": "https://www.godox.com/firmware-flash_9/",
     "expected_filename": "V100N_V1.05.bin",
     "sha256": "f0c033412ac92a062c59f664fb933203c93386da3c80f405988ff4d421ee7b00",
     "version": "V1.05",
@@ -851,7 +871,7 @@
       "https://www.godox.com/Downloads/Godox_Firmware_V100S_V1.06.zip",
       "https://www.godox.com.cn/Downloads/Godox_Firmware_V100S_V1.06.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_9/",
+    "page_url": "https://www.godox.com/firmware-flash_10/",
     "expected_filename": "V100S_V1.06.bin",
     "sha256": "f11908d90e71f53fa5cf19329d27b330bffbe12ed5172376b5f82a1b977ecd02",
     "version": "V1.06",
@@ -862,7 +882,7 @@
       "https://www.godox.com/Downloads/Godox_Firmware_V100F_V1.03.zip",
       "https://www.godox.com.cn/Downloads/Godox_Firmware_V100F_V1.03.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_9/",
+    "page_url": "https://www.godox.com/firmware-flash_10/",
     "expected_filename": "V100F_V1.03.bin",
     "sha256": "fe92fbacce29e2ec22784371900f73bbe3e5052c49cc7e66845c276ab5fc7787",
     "version": "V1.03",
@@ -873,7 +893,7 @@
       "https://www.godox.com/Downloads/Godox_Firmware_V100O_V1.04.zip",
       "https://www.godox.com.cn/Downloads/Godox_Firmware_V100O_V1.04.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_9/",
+    "page_url": "https://www.godox.com/firmware-flash_10/",
     "expected_filename": "V100O_V1.04.bin",
     "sha256": "ed75d761ba9ddc52f9bbc8855480a75298de539f2f48582d0157390e85c3b732",
     "version": "V1.04",
@@ -884,7 +904,7 @@
       "https://www.godox.com/Downloads/Godox_Firmware_V480C_V1.03.zip",
       "https://www.godox.com.cn/Downloads/Godox_Firmware_V480C_V1.03.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_9/",
+    "page_url": "https://www.godox.com/firmware-flash_10/",
     "expected_filename": "V480C_V1.03.bin",
     "sha256": "eb699a6e9b91036d2f28fcf7d45581d9f404d4a2025b274384f5ecb55eb47618",
     "version": "V1.03",
@@ -895,7 +915,7 @@
       "https://www.godox.com/Downloads/Godox_Firmware_V480N_V1.04.zip",
       "https://www.godox.com.cn/Downloads/Godox_Firmware_V480N_V1.04.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_9/",
+    "page_url": "https://www.godox.com/firmware-flash_10/",
     "expected_filename": "V480N_V1.04.bin",
     "sha256": "05c99d39df6b06c7f3918e2ce8be678ed4525069e38ccca29375050e8a4c2e37",
     "version": "V1.04",
@@ -906,7 +926,7 @@
       "https://www.godox.com/Downloads/Godox_Firmware_V480S_V1.03.zip",
       "https://www.godox.com.cn/Downloads/Godox_Firmware_V480S_V1.03.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_10/",
+    "page_url": "https://www.godox.com/firmware-flash_11/",
     "expected_filename": "V480S_V1.03.bin",
     "sha256": "5697f2778c237750ba16f6c5020090ceda26f31c859f133f900abdc52ce727ae",
     "version": "V1.03",
@@ -917,7 +937,7 @@
       "https://www.godox.com/Downloads/Godox_Firmware_V480F_V1.03.zip",
       "https://www.godox.com.cn/Downloads/Godox_Firmware_V480F_V1.03.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_10/",
+    "page_url": "https://www.godox.com/firmware-flash_11/",
     "expected_filename": "V480F_V1.03.bin",
     "sha256": "84ca232f50a62ceb2d9b24017a3b447a7154bf63f6461ef546a30a6b29077ebf",
     "version": "V1.03",
@@ -928,7 +948,7 @@
       "https://www.godox.com/Downloads/Godox_Firmware_V480O_V1.03.zip",
       "https://www.godox.com.cn/Downloads/Godox_Firmware_V480O_V1.03.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_10/",
+    "page_url": "https://www.godox.com/firmware-flash_11/",
     "expected_filename": "V480O_V1.03.bin",
     "sha256": "8363b98b347953716bbdaf331ec6873111012082139eee78f443708222ce358d",
     "version": "V1.03",
@@ -961,7 +981,7 @@
       "https://www.godox.com/Downloads/Godox_Firmware_V1midN_V1.01.zip",
       "https://www.godox.com.cn/Downloads/Godox_Firmware_V1midN_V1.01.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_6/",
+    "page_url": "https://www.godox.com/firmware-flash_7/",
     "expected_filename": "V1midN_V1.01.bin",
     "sha256": "438f775317fb48c194eba8f2d572f62df660b23ecef0ce7bd56a032e0375a074",
     "version": "V1.01",
@@ -972,7 +992,7 @@
       "https://www.godox.com/static/upload/other/20240801/1722493473597534.zip",
       "https://www.godox.com.cn/static/upload/other/20240801/1722493117574964.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_2/",
+    "page_url": "https://www.godox.com/firmware-flash_3/",
     "expected_filename": "Lux_Master_V1.02.bin",
     "sha256": "79e6e1ceb482b26a8aba1b4ccce64890ad7d7ab22fee403455c8103795cd3130",
     "version": "V1.02",
@@ -983,7 +1003,7 @@
       "https://www.godox.com/Downloads/Godox_Firmware_iT30ProC_V1.02.zip",
       "https://www.godox.com.cn/Downloads/Godox_Firmware_iT30ProC_V1.02.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash/",
+    "page_url": "https://www.godox.com/firmware-flash_2/",
     "expected_filename": "iT30ProC_V1.02.bin",
     "sha256": "2d52743d84fe6f23eb4fefae8a426e56eeee9b1ec02ce28e84df06da26e36bed",
     "version": "V1.02",
@@ -994,7 +1014,7 @@
       "https://www.godox.com/Downloads/Godox_Firmware_iT30ProN_V1.02.zip",
       "https://www.godox.com.cn/Downloads/Godox_Firmware_iT30ProN_V1.02.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash/",
+    "page_url": "https://www.godox.com/firmware-flash_2/",
     "expected_filename": "iT30ProN_V1.02.bin",
     "sha256": "a6920833d267834e7ff41f537ce8b897bab47234013731ae79b4affcbf41847e",
     "version": "V1.02",
@@ -1005,7 +1025,7 @@
       "https://www.godox.com/Downloads/Godox_Firmware_iT30ProS_V1.07.zip",
       "https://www.godox.com.cn/Downloads/Godox_Firmware_iT30ProS_V1.07.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash/",
+    "page_url": "https://www.godox.com/firmware-flash_2/",
     "expected_filename": "iT30ProS_V1.07.bin",
     "sha256": "f54deb64665cadb4927bfdf74553402cd33b6f392c3e74a5129bc2377fd16f55",
     "version": "V1.07",
@@ -1016,7 +1036,7 @@
       "https://www.godox.com/Downloads/Godox_Firmware_iT30ProF_V1.02.zip",
       "https://www.godox.com.cn/Downloads/Godox_Firmware_iT30ProF_V1.02.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_2/",
+    "page_url": "https://www.godox.com/firmware-flash_3/",
     "expected_filename": "iT30ProF_V1.02.bin",
     "sha256": "ab5ff861068a9e12b114a1c8bfac944b582773305b32876a3970fc883385525a",
     "version": "V1.02",
@@ -1027,7 +1047,7 @@
       "https://www.godox.com/Downloads/Godox_Firmware_iT30ProO_V1.01.zip",
       "https://www.godox.com.cn/Downloads/Godox_Firmware_iT30ProO_V1.01.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_2/",
+    "page_url": "https://www.godox.com/firmware-flash_3/",
     "expected_filename": "iT30ProO_V1.01.bin",
     "sha256": "e79a76931020e9ac15b10fe73706ff32571db577d284ad2bc08e2ca25347e8d1",
     "version": "V1.01",
@@ -1038,7 +1058,7 @@
       "https://www.godox.com/Downloads/Godox_iT30proL_V1.01.zip",
       "https://www.godox.com.cn/Downloads/Godox_iT30proL_V1.01.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash/",
+    "page_url": "https://www.godox.com/firmware-flash_2/",
     "expected_filename": "iT30ProL_V1.01.bin",
     "sha256": "c2ff69653a063d888b77bea478fd56461832b020e82600b18c6c935224d06820",
     "version": "V1.01",
@@ -1049,7 +1069,7 @@
       "https://www.godox.com/Downloads/Godox_iT32_V1.18.zip",
       "https://www.godox.com.cn/Downloads/Godox_iT32_V1.18.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash/",
+    "page_url": "https://www.godox.com/firmware-flash_2/",
     "expected_filename": "iT32_V1.18.bin",
     "sha256": "34667d1b2b9dabad7b368cd8c711ad56520b327eddf34e76273cef9985705dc2",
     "version": "V1.18",
@@ -1058,8 +1078,7 @@
   "it32_wz": {
     "urls": [
       "https://www.godox.com.cn/Downloads/Godox_iT32_WZ_V1.18.zip",
-      "https://www.godox.com/Downloads/Godox_iT32_V1.18.zip",
-      "https://www.godox.com.cn/Downloads/Godox_iT32_V1.18.zip"
+      "https://www.godox.com/Downloads/Godox_iT32_V1.18.zip"
     ],
     "page_url": "https://www.godox.com.cn/firmware-G3/",
     "expected_filename": "iT32_V1.18_WZ.bin",
@@ -1069,20 +1088,21 @@
   },
   "it32r": {
     "urls": [
-      "https://raw.githubusercontent.com/ggssghatsys-beep/godox-low-power-firmware/it32r-v1.02-test5/iT32R/iT32R_V1.02.bin"
+      "https://www.godox.com/Downloads/Godox_Firmware_iT32R_V1.02.zip",
+      "https://www.godox.com.cn/Downloads/Godox_Firmware_iT32R_V1.02.zip"
     ],
-    "page_url": "https://github.com/ggssghatsys-beep/godox-low-power-firmware/tree/it32r-v1.02-test5/iT32R",
+    "page_url": "https://www.godox.com/firmware-flash/",
     "expected_filename": "iT32R_V1.02.bin",
-    "sha256": "f5588eb1e835592c3bb5a7fbd596b5dacbb1b2859b55942c1d4aca3a2cdc0213",
+    "sha256": "42292e1dc1b80e85564af0d586e7eab08a2c671a1c4a756e5d561f5b1a4ddb13",
     "version": "V1.02",
-    "title": "iT32R V1.02 Test5（T.hiery 社区基线）"
+    "title": "iT32R 固件 V1.02（神牛原厂）"
   },
   "v860iiic": {
     "urls": [
       "https://www.godox.com/static/upload/other/20220823/1661245723962928.zip",
       "https://www.godox.com.cn/static/upload/other/20220823/1661245937251058.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_10/",
+    "page_url": "https://www.godox.com/firmware-flash_11/",
     "expected_filename": "V860IIIC_V1.3.bin",
     "sha256": "8530a7e85ce1098d64d72d7ea4a28f3fdfb489e3d39da49be1ffa166f6ba270d",
     "version": "V1.3",
@@ -1093,7 +1113,7 @@
       "https://www.godox.com/static/upload/other/20220823/1661245802885920.zip",
       "https://www.godox.com.cn/static/upload/other/20220823/1661246183396610.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_11/",
+    "page_url": "https://www.godox.com/firmware-flash_12/",
     "expected_filename": "V860IIIS_V1.1.bin",
     "sha256": "bdc8f3547808d121f15a6c58b9363c5792c957c2dce2a16b203276ab078d0b20",
     "version": "V1.1",
@@ -1104,7 +1124,7 @@
       "https://www.godox.com/static/upload/other/20220823/1661245770281840.zip",
       "https://www.godox.com.cn/static/upload/other/20220823/1661246136100735.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_10/",
+    "page_url": "https://www.godox.com/firmware-flash_11/",
     "expected_filename": "V860IIIN_V1.1.bin",
     "sha256": "8237c55dc83153085c1d7090caf840ec744372807d52245a2362f88522974586",
     "version": "V1.1",
@@ -1115,7 +1135,7 @@
       "https://www.godox.com/static/upload/other/20220823/1661245832203205.zip",
       "https://www.godox.com.cn/static/upload/other/20220823/1661246211122696.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_11/",
+    "page_url": "https://www.godox.com/firmware-flash_12/",
     "expected_filename": "V860IIIF_V1.1.bin",
     "sha256": "7f83b9dac413f8d16b4838aff079ffb10b5056718b5c86482c3097ef227d5308",
     "version": "V1.1",
@@ -1126,7 +1146,7 @@
       "https://www.godox.com/static/upload/other/20220823/1661245857322375.zip",
       "https://www.godox.com.cn/static/upload/other/20220823/1661246241346250.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_11/",
+    "page_url": "https://www.godox.com/firmware-flash_12/",
     "expected_filename": "V860IIIO_V1.1.bin",
     "sha256": "ee0fc201ef0b22a106ad6ecc86d36abc91743932beaa64a6fa672a9e45afafed",
     "version": "V1.1",
@@ -1137,7 +1157,7 @@
       "https://www.godox.com/static/upload/other/20211210/1639121522989568.zip",
       "https://www.godox.com.cn/static/upload/other/20211210/1639121522989568.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_11/",
+    "page_url": "https://www.godox.com/firmware-flash_12/",
     "expected_filename": "V860IIC_V1.8.fri",
     "sha256": "9fcf897f1ccf924438ad17d79d6f636bc07e05c1243e1c69d5c444c9d36c96df",
     "version": "V1.8",
@@ -1148,9 +1168,10 @@
       "https://www.godox.com/static/upload/other/20211126/1637908543694061.rar",
       "https://www.godox.com.cn/static/upload/other/20211126/1637908543694061.rar"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_11/",
+    "page_url": "https://www.godox.com/firmware-flash_12/",
     "expected_filename": "V860IIN V1.9.fri",
     "sha256": "3e96019c8292ad4be09d8532572899f617dc2eed2625f742b34b6d9d4077f643",
+    "rar_sha256": ["efda06132bed03fb499a40d53def1bb99dc66e5c8d8750b50cfadb73627e69fe"],
     "version": "V1.9",
     "title": "V860IIN Firmware V1.9"
   },
@@ -1159,9 +1180,10 @@
       "https://www.godox.com/static/upload/other/20211126/1637908704185345.rar",
       "https://www.godox.com.cn/static/upload/other/20211126/1637908704185345.rar"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_12/",
+    "page_url": "https://www.godox.com/firmware-flash_13/",
     "expected_filename": "V860IIS_V1.7.fri",
     "sha256": "4d09e5ec63d3e9789b2bbb26ba250bafd4fffe9018d11dcfd92f4293d14c598c",
+    "rar_sha256": ["cf806531a0378ef1d57777bdf7168e133d8aa1ebaeffdabc5812f3c8f05dc66f"],
     "version": "V1.7",
     "title": "V860IIS Firmware V1.7"
   },
@@ -1170,9 +1192,10 @@
       "https://www.godox.com/static/upload/other/20211126/1637909013254226.rar",
       "https://www.godox.com.cn/static/upload/other/20211126/1637909013254226.rar"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_12/",
+    "page_url": "https://www.godox.com/firmware-flash_13/",
     "expected_filename": "V860IIF_V1.2.fri",
     "sha256": "7c3555a002d66e93f90d38a31f794dba2e41719ab5c9801aa1f2e95efe1d0ea4",
+    "rar_sha256": ["dabc50016e1764d95335056433506e5419e3473da24c1e517ab98806e8d0fd58"],
     "version": "V1.2",
     "title": "V860IIF Firmware V1.2"
   },
@@ -1181,9 +1204,10 @@
       "https://www.godox.com/static/upload/other/20211126/1637909127716028.rar",
       "https://www.godox.com.cn/static/upload/other/20211126/1637909127716028.rar"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_12/",
+    "page_url": "https://www.godox.com/firmware-flash_13/",
     "expected_filename": "V860IIO_V1.4.fri",
     "sha256": "bacbbb78674d3a697032bdca11fa5be3e0c68eaea0bfdedcd98772c86e91f385",
+    "rar_sha256": ["2e218c68a883f4d7e18df5589fdd754b585bd2e81907820f1554014b1ea5ec2d"],
     "version": "V1.4",
     "title": "V860IIO Firmware V1.4"
   },
@@ -1192,9 +1216,10 @@
       "https://www.godox.com/static/upload/other/20211126/1637910257991107.rar",
       "https://www.godox.com.cn/static/upload/other/20211126/1637910257991107.rar"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_13/",
+    "page_url": "https://www.godox.com/firmware-flash_14/",
     "expected_filename": "TT685C_V3.4.fri",
     "sha256": "6da886c6fe899771b8f71ea44620a633fe2ed2542be7106cd98c5aa9e987c65b",
+    "rar_sha256": ["a98c97ab45f8e4b28fe1ee046cdc7d682467177b2b53864f4b4fc7e590d94875"],
     "version": "V3.4",
     "title": "TT685C Firmware V3.4"
   },
@@ -1203,9 +1228,10 @@
       "https://www.godox.com/static/upload/other/20211126/1637910382413978.rar",
       "https://www.godox.com.cn/static/upload/other/20211126/1637910382413978.rar"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_13/",
+    "page_url": "https://www.godox.com/firmware-flash_14/",
     "expected_filename": "TT685N V3.3.fri",
     "sha256": "b8e6d90d535f1fbc4c0b4e7bc70ffbe867b0bf6fa0d39d240d90e6cdc1345fb6",
+    "rar_sha256": ["f9892dbf82f9245889e0dd78854a71bd6efb246142b51fdc930c5804bd5789a6"],
     "version": "V3.3",
     "title": "TT685N Firmware V3.3"
   },
@@ -1214,9 +1240,10 @@
       "https://www.godox.com/static/upload/other/20211126/1637910503584487.rar",
       "https://www.godox.com.cn/static/upload/other/20211126/1637910503584487.rar"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_14/",
+    "page_url": "https://www.godox.com/firmware-flash_15/",
     "expected_filename": "TT685S_V2.1.fri",
     "sha256": "95e51a6c4ab2a784ba249caceace20ad869b090a590047f84c28e7c890dcda89",
+    "rar_sha256": ["994dd590c361a3ced5820d28e24b6de86c1fae24f74f7b5673d0af5bbd9b3796"],
     "version": "V2.1",
     "title": "TT685S Firmware V2.1"
   },
@@ -1225,7 +1252,7 @@
       "https://www.godox.com/static/upload/other/20220818/1660806681921874.zip",
       "https://www.godox.com.cn/static/upload/other/20220818/1660806767474626.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_14/",
+    "page_url": "https://www.godox.com/firmware-flash_15/",
     "expected_filename": "TT685F_V1.1.fri",
     "sha256": "1d996d7ad35ae6ae90211f1c7c46cb763a1812fd0d72594e5a718e692d9c3a2f",
     "version": "V1.1",
@@ -1236,9 +1263,10 @@
       "https://www.godox.com/static/upload/other/20211126/1637910829980618.rar",
       "https://www.godox.com.cn/static/upload/other/20211126/1637910829980618.rar"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_14/",
+    "page_url": "https://www.godox.com/firmware-flash_15/",
     "expected_filename": "TT685O_V1.2.fri",
     "sha256": "693cb81108f0c695c2255c25922f5d1f937e9ca39e011f03f02ac2b7c427622a",
+    "rar_sha256": ["819ba18dabdf172742fa60f1c499408dbe97be9db8e8095a5b552ba144b54f7b"],
     "version": "V1.2",
     "title": "TT685O Firmware V1.2"
   },
@@ -1247,9 +1275,10 @@
       "https://www.godox.com/static/upload/other/20211126/1637913717891843.rar",
       "https://www.godox.com.cn/static/upload/other/20211126/1637913717891843.rar"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_14/",
+    "page_url": "https://www.godox.com/firmware-flash_15/",
     "expected_filename": "TT350C_V1.7.dfu",
     "sha256": "ddc838dd34aecccd45c2717bc89196c03757fedfdfce29c3150b832703bc8d14",
+    "rar_sha256": ["85a6253af2b0b0d653d8ce77871c222053e854a7dd487df7fddcc19c9d8671a0"],
     "version": "V1.7",
     "title": "TT350C Firmware V1.7"
   },
@@ -1258,9 +1287,10 @@
       "https://www.godox.com/static/upload/other/20211126/1637913856573933.rar",
       "https://www.godox.com.cn/static/upload/other/20211126/1637913856573933.rar"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_14/",
+    "page_url": "https://www.godox.com/firmware-flash_15/",
     "expected_filename": "TT350N V1.4.dfu",
     "sha256": "c76f630eb92b39329cf0a3c279ffe1779a541488de968a2385ad8c1286b1ff8f",
+    "rar_sha256": ["d27bc57cada76ab2ed17425b1fa746e48a4adc69a3b701cee796078c71bb162e"],
     "version": "V1.4",
     "title": "TT350N Firmware V1.4"
   },
@@ -1269,9 +1299,10 @@
       "https://www.godox.com/static/upload/other/20211126/1637913952877605.rar",
       "https://www.godox.com.cn/static/upload/other/20211126/1637913952877605.rar"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_15/",
+    "page_url": "https://www.godox.com/firmware-flash_16/",
     "expected_filename": "TT350S_V1.8.dfu",
     "sha256": "961bb38e6231d5ec9d38ea9bc30af29b4432f07b15fd4c9046a4fffe03d44316",
+    "rar_sha256": ["5334567ee9883c2befe71a1e2ed57faa89e223678a9b66a0a2724e4a4da17133"],
     "version": "V1.8",
     "title": "TT350S Firmware V1.8"
   },
@@ -1280,9 +1311,10 @@
       "https://www.godox.com/static/upload/other/20211126/1637914093806900.rar",
       "https://www.godox.com.cn/static/upload/other/20211126/1637914093806900.rar"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_15/",
+    "page_url": "https://www.godox.com/firmware-flash_16/",
     "expected_filename": "TT350F_V1.2.dfu",
     "sha256": "aeaf546b52d34f0b0396be267da9327e9e170a2b1885dddf046d79e4b8123f8d",
+    "rar_sha256": ["70e8fca0dfe9d26b1e8255e876a5dcab4fe917c73a04942b48136e059b19aa14"],
     "version": "V1.2",
     "title": "TT350F Firmware V1.2"
   },
@@ -1291,7 +1323,7 @@
       "https://www.godox.com/static/upload/other/20240219/1708313305676794.zip",
       "https://www.godox.com.cn/static/upload/other/20240219/1708313065670497.zip"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_15/",
+    "page_url": "https://www.godox.com/firmware-flash_16/",
     "expected_filename": "TT350O_V1.2.dfu",
     "sha256": "68a44fbe215b155c5733b57c8a9c3934df9f65abe5664faa70852e8573b0df44",
     "version": "V1.2",
@@ -1302,9 +1334,10 @@
       "https://www.godox.com/static/upload/other/20220117/1642413709422531.rar",
       "https://www.godox.com.cn/static/upload/other/20220321/1647847682341594.rar"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_15/",
+    "page_url": "https://www.godox.com/firmware-flash_16/",
     "expected_filename": "TT350P_V1.2.bin",
     "sha256": "6bbab90f9808fd0cfb18b650c888459af46c94c25b0242eb9c5d871c84965658",
+    "rar_sha256": ["669673946927f569282dd84f821ca5dff0ba4666daac228bd042a7a313064166"],
     "version": "V1.2",
     "title": "TT350P Firmware V1.2"
   },
@@ -1313,9 +1346,10 @@
       "https://www.godox.com/static/upload/other/20211126/1637914246282975.rar",
       "https://www.godox.com.cn/static/upload/other/20211126/1637914246282975.rar"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_12/",
+    "page_url": "https://www.godox.com/firmware-flash_13/",
     "expected_filename": "V350C_V1.1.dfu",
     "sha256": "f0b9bb709e501d4f0048bd0f80e2abcd6f0804f164e7102bd11a5a0796ee318c",
+    "rar_sha256": ["1d65fa23603f32732dc0212c0f66e8ceeef7dd18fcf3b92d7c495f2baf61a244"],
     "version": "V1.1",
     "title": "V350C Firmware V1.1"
   },
@@ -1324,9 +1358,10 @@
       "https://www.godox.com/static/upload/other/20211126/1637914599189995.rar",
       "https://www.godox.com.cn/static/upload/other/20211126/1637914599189995.rar"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_12/",
+    "page_url": "https://www.godox.com/firmware-flash_13/",
     "expected_filename": "V350N_V1.1.dfu",
     "sha256": "2a63146d766a401b46b8601dd14248c7dbd48ee16bd3e86de2baa6cac3e18b2f",
+    "rar_sha256": ["56d1f8807f3c73e6150344060222c93b7fe9442bf5b8e5ca44e165db9f0b6571"],
     "version": "V1.1",
     "title": "V350N Firmware V1.1"
   },
@@ -1335,9 +1370,10 @@
       "https://www.godox.com/static/upload/other/20220224/1645684558552437.rar",
       "https://www.godox.com.cn/static/upload/other/20220616/1655369528731006.rar"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_13/",
+    "page_url": "https://www.godox.com/firmware-flash_14/",
     "expected_filename": "V350S_V1.0.dfu",
     "sha256": "a5675da2bc429e725ea012b0ad8ffafbecd4b6fee6859f93e35df64541ca6d0b",
+    "rar_sha256": ["28822ad00ed1774cc1e3b8aac502a14863acb76df27b269d666f922b5b4899fa"],
     "version": "V1.0",
     "title": "V350S Firmware V1.0"
   },
@@ -1346,9 +1382,10 @@
       "https://www.godox.com/static/upload/other/20211126/1637914864545579.rar",
       "https://www.godox.com.cn/static/upload/other/20211126/1637914864545579.rar"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_13/",
+    "page_url": "https://www.godox.com/firmware-flash_14/",
     "expected_filename": "V350F_V1.0.dfu",
     "sha256": "4849573fa9d7386cb2706ad2b606c771e1ce87bdab1268a12b362b53e2ccb97a",
+    "rar_sha256": ["05354b9f4022cdda3ae1e86a29525dc658ec257ff764a4015d0a26e2d8cf9500"],
     "version": "V1.0",
     "title": "V350F Firmware V1.0"
   },
@@ -1357,9 +1394,10 @@
       "https://www.godox.com/static/upload/other/20211126/1637914944919927.rar",
       "https://www.godox.com.cn/static/upload/other/20211126/1637914944919927.rar"
     ],
-    "page_url": "https://www.godox.com/firmware-flash_13/",
+    "page_url": "https://www.godox.com/firmware-flash_14/",
     "expected_filename": "V350O_V1.0.dfu",
     "sha256": "a44e8836e4342a5da915be4fe215c24fb67f23aac42372b62626134af7c7d383",
+    "rar_sha256": ["1c3b318861f5aa0229948141d22e25c753187f070c7395ea5c061fa167c8096d"],
     "version": "V1.0",
     "title": "V350O Firmware V1.0"
   }

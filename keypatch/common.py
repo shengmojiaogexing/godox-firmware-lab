@@ -27,7 +27,7 @@ import struct
 import sys
 
 # 工具修订号独立于各机型屏幕可显示的固件版本。
-TOOL_VERSION = "9.1.2-r12"
+TOOL_VERSION = "9.1.2-r13"
 
 # 原版固件 ID 编码公式里的分子
 ID_NUMERATOR = 50024
@@ -125,9 +125,11 @@ def stock_profile(info: dict, digest: str | None) -> dict:
     """Select only a registered revision. Unknown inputs retain the strict primary check."""
     if not digest or digest != info.get("alternate_sha256"):
         return info
-    options = [dict(opt, default=False, desc="新版 V1.14 保留原厂热靴，请勿开启此项。")
-               if opt["id"] == "native_ttl" else opt for opt in info.get("options", [])]
-    return dict(info, sha256=digest, options=options)
+    profile = dict(info, sha256=digest)
+    for field in ("notes", "usage", "contributor"):
+        if field in info.get("alternate_profile", {}):
+            profile[field] = info["alternate_profile"][field]
+    return profile
 
 
 def sha256_hex(data: bytes) -> str:

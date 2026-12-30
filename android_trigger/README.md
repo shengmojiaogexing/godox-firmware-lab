@@ -1,4 +1,4 @@
-# OpenFlash 全能工作站（Android 一体版 4.4.1 源码）
+# OpenFlash 全能工作站（Android 一体版 4.4.2 源码）
 
 应用提供固件定制、G1/G2/G3 USB-C OTG 刷写、手机引闪、常亮灯协同、时间轴编程和 AI 修图。
 
@@ -6,6 +6,8 @@
 
 - **127 款设备的本地固件生成和 USB-C OTG 刷写（`FlashStudioActivity`）**
   - 内置 81 款闪光灯与 46 款引闪器及接收器的生成规则。原厂文件可从对应官方来源下载或手动导入，通过 SHA-256 校验后缓存。V860II-N G1 与 G3 的文件不能混用。
+  - 官网下载覆盖 124 个配置。AD100 Pro II、AD600BM G3、V860II-N G3 需要手动导入。长按 X3 Pro-N 或 iT32R 卡片可切换官网版、导入已登记版本或恢复备份，详见[版本对照](../docs/OpenFlash-官方复核-20261231.md)。
+  - 归档读取支持 ZIP、带 PK00 前缀的 ZIP 和已登记的神牛 RAR。RAR 使用 [libarchive-android](https://github.com/zhanghai/libarchive-android) 1.1.6 读取，先检查压缩包，再核对内部固件的 SHA-256。
   - 支持 16-bit 私有密钥（冲突校验 / 随机生成 / 口令派生）、128-bit AR 独立加密密钥（SPECK-64/128 滚动码 + CC2500 频偏；可随机生成、输入强口令，或点 AR 栏 **「文件派生」** 选择包含短口令的 txt，按文件原始字节 SHA-256 前 128 位自动填入，与 Studio / CLI 同一规则）、多组密钥预设持久化；
   - 与桌面版使用同一套生成规则。可导出文件或在应用内检查后刷入。
   - 完整原生 USB-C OTG 刷机台，覆盖 **G1 (`.fri` Atmel XMEGA DFU)**、**G2 (`.dfu` STM32 ST DfuSe + Bootloader 保护)**、**G3 V2.0 & Legacy (`.bin`/`.zip` USB HID IAP + 实时 `0xA0->0xA1` 握手防降级与严格主干防碰撞)**。
@@ -31,11 +33,27 @@ tools\python\python.exe keypatch\verify_x3_usb_trigger.py
 
 ---
 
-## 2. 离线编译 APK 与跑通单元测试
+## 2. 编译 APK 与单元测试
 
-需要 **JDK 21** 与 **Android SDK 34**（`compileSdk = 34`）：
+本次使用 JDK 21、Android SDK 34、Gradle 8.7 和 Python 3.12。仓库没有 Gradle Wrapper。从仓库根目录运行以下命令。首次构建需下载依赖，缓存齐全后可加 `--offline`。Windows 上如遇中文路径问题，把源码目录按原有相对位置复制到英文路径后构建。
 
 ```powershell
-# Windows 仓库位于中文路径下时，复制到纯英文临时目录再跑 Gradle：
-./gradlew testDebugUnitTest assembleDebug
+$env:PYTHON = (Get-Command python.exe).Source
+gradle -p android_trigger testDebugUnitTest assembleDebug
+```
+
+## 3. 可选的官网镜像与导出一致性测试
+
+先备好全部设备的已登记原件和两种同名文件的版本备份，目录见[版本对照](../docs/OpenFlash-官方复核-20261231.md)。运行下列命令生成本地测试数据。原件和测试目录都无需提交。
+
+```powershell
+python scripts/verify_official_firmware.py --out work/official-android --check-pages --vectors
+gradle -p android_trigger assembleDebug assembleDebugAndroidTest
+```
+
+在专用测试模拟器上安装这次生成的调试 APK 和 androidTest APK。模拟器需能运行 arm64-v8a。将 `work/official-android/vectors` 目录复制到应用私有的 `files/vectors` 后，可执行下面的离线测试。默认测试包含归档读取、两版缓存相互恢复、异常文件拒绝、生成和导出比较。加 `-e liveDownloads true` 可让两次版本切换实际从官网下载。测试使用独立的临时缓存，不发送 USB 指令。
+
+```powershell
+$app = "io.github.shengmojiaogexing.openflashtrigger"
+adb shell am instrument -w "$app.test/$app.FirmwareArchiveRunner"
 ```

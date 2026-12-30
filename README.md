@@ -10,7 +10,7 @@
 固件生成与离线回放在本机执行，保留原版文件。刷写前请核对完整型号、主板和原厂版本，并保留匹配的原厂固件。
 
 [![License](https://img.shields.io/github/license/shengmojiaogexing/godox-firmware-lab?color=blue&cacheSeconds=300)](LICENSE)
-[![Version](https://img.shields.io/badge/version-V9.1.2--r12%20local-orange)](#核心功能与优势)
+[![Version](https://img.shields.io/badge/version-V9.1.2--r13%20source-orange)](#核心功能与优势)
 [![Devices](https://img.shields.io/badge/devices-127%20supported-success)](#-设备支持矩阵127-款)
 [![Anti-Replay](https://img.shields.io/badge/anti--replay-SPECK--64%2F128%20%2B%20PHY-blueviolet)](#工作原理与三层抗重放架构)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](#快速开始与使用动线)
@@ -20,9 +20,11 @@
 </div>
 
 > [!NOTE]
-> 本分支的 Windows 核心为 **9.1.2-r12**，Android 一体版为 **4.4.1**。这是本地源码与验收结果，公开下载的版本可能不同。
+> 本分支的 Windows 核心为 **9.1.2-r13**，Android 一体版为 **4.4.2**。安装包下载页的版本以该页标注为准。
 >
-> **V860II 与 X3 Pro-O** 的试闪、TTL 和 HSS 接收规则已修改。N 口有 G1、G3 两种主板，文件不可混用。详见[功能验收和实灯复测表](docs/OpenFlash-功能验收-20261231.md)。工坊需要联网验证软件授权码，灯内的 KEY 和 AR 配对设置不变。管理方法见[授权码说明](docs/UPDATE_CENTER.md#固件工坊的授权码)。
+> **X3 Pro-N V1.14 有两个同名版本。** 工坊按完整文件校验值识别热靴程序。127 个配置中有 124 个已从神牛官网下载核对，其余 3 个需要对应主板的本地文件。iT32R 官网版保留原厂功率和 TTL，Test5 可手动导入。见[官网固件复核与版本选择](docs/OpenFlash-官方复核-20261231.md)。
+>
+> **V860II 与 X3 Pro-O / Pro-N** 的试闪、来源显示、TTL 和 HSS 接收规则已修改。N 口有 G1、G3 两种主板，文件不可混用。详见[功能验收和实灯复测表](docs/OpenFlash-功能验收-20261231.md)。工坊需要联网验证软件授权码，灯内的 KEY 和 AR 配对设置不变。管理方法见[授权码说明](docs/UPDATE_CENTER.md#固件工坊的授权码)。
 
 > [!IMPORTANT]
 > **📌 两个仓库怎么选？源码长期开放，安装包定期开放。**
@@ -305,7 +307,7 @@ V9.1.2 AR 安全 12B 帧 (640~768 us > 403.2 us ESP32-S3 IQ 缓冲硬上限):
 | **热靴机顶闪** | **V1 Pro 系列** | `V1Pro-C`、`V1Pro-N`、`V1Pro-S`、`V1Pro-F`、`V1Pro-O` | 5 | 支持 |
 | **热靴机顶闪** | **V1 系列** | `V1C`、`V1N`、`V1S`、`V1F`、`V1O`、`V1P` | 6 | 支持 |
 | **热靴机顶闪** | **V1mid / LuxMaster** | `V1mid N`、`V1mid F`、`V1mid S`、`Lux Master` | 4 | V1mid 的 F、S 使用各自的 V1.00 原件，N 使用 V1.01 |
-| **热靴机顶闪** | **iT30Pro / iT32 / iT32R** | `iT30Pro C/N/S/F/O/L`（6 款）、`iT32`（普通版）、`iT32 王者荣耀版`、`iT32R`（圆头版） | 9 | 支持 · `iT32` 与 `iT32R` 融合 **T.hiery** 最新基线（`T.hiery 开发`）· iT30Pro 全卡口主控单组调节（`tx_gr_scroll`，默认关闭）+ All-Shoot |
+| **热靴机顶闪** | **iT30Pro / iT32 / iT32R** | `iT30Pro C/N/S/F/O/L`（6 款）、`iT32`（普通版）、`iT32 王者荣耀版`、`iT32R`（圆头版） | 9 | 支持 · `iT32R` 官网版和 **T.hiery** Test5 按文件分别处理· iT30Pro 全卡口主控单组调节（`tx_gr_scroll`，默认关闭）+ All-Shoot |
 | **热靴机顶闪** | **V860III 系列** | `V860III-C`、`V860III-N`、`V860III-S`、`V860III-F`、`V860III-O` | 5 | 支持 |
 | **热靴机顶闪** | **V860II 系列** | `V860IIC`、`V860IIN`（G1）、`V860II-N`（G3）、`V860IIS`、`V860IIF`、`V860IIO` | 6 | N 口 G1 用 V1.9 `.fri`，N 口 G3 用 V2.0 `.bin`，C 口 G1 用 V1.8 `.fri` |
 | **热靴机顶闪** | **TT685 系列** | `TT685C`、`TT685N`、`TT685S`、`TT685F`、`TT685O` | 5 | 支持（一代 G1 `.fri`） |
@@ -338,7 +340,7 @@ V9.1.2 AR 安全 12B 帧 (640~768 us > 403.2 us ESP32-S3 IQ 缓冲硬上限):
 | **X3 / X3 Pro 系列** | 11 | X3-C/S/N/F/O/L、X3 Pro-C/S/N/F/O | Cortex-M4 (`.bin`) | 触屏独立「KEY模式」`OFF / ON / 抗重放`（掉电记忆） | Type-C / BLE 手机引闪 + 8 槽预设 + 精准线性 TTL + 三层 AR + 16 组 + `1/8192..1.3/1` + X3 Pro 五品牌常亮灯编程 + X3 顶栏重排/电量行 + All-Shoot + X3 Pro 全卡口单组调节 |
 | **XProII / X2T / XR 系列** | 22 | XProII 全系（6）、X2T 全系（10）、XR/XRS | Cortex-M0/M4 (`.bin` / G3) | C.Fn 末尾独立 `KEY` 项（原版 LIGHT/BEEP 100% 保留） | **X2T×10 & XProII×6 全线支持 Type-C OTG 手机直连引闪（USB HID）** + 5 槽预设 + 精准线性 TTL + 三层 AR + 16 组 + `1/8192..1.3/1` + All-Shoot + V9.1.2 |
 | **AD100 / AD200 / AD300 Pro** | 3 | AD100 Pro、AD200 Pro、AD300 Pro | Cortex-M0 (`.bin`) | C.Fn 独立 `KEY` / `F9`（即时生效，掉电保存） | 三层 AR + 16 组 + 1/1024..1.1/1（AD100/200 可选 1/8192 & 1.3/1）+ TX/RX |
-| **AD100/200/300/400/600 ProII & iT 系列** | 15 | AD100ProII、AD200ProII³、AD300/400/600ProII、AD600BMII、iT30Pro 全系、iT32⁴、iT32R⁴ | Cortex-M4 (`.bin` / G3) | 主菜单末尾独立 `KEY` 项（AD100ProII 复用 Delay / iT32R 复用 Trigger Dist） | 三层 AR + 16 组 + 1/1024..1.1/1（AD200ProII 普通 M 与 M HSS 可选 1/8192 实验档，最高可选 1.3/1；iT30Pro 支持全卡口单组调节）+ All-Shoot + 造型灯闪光模式 + 动态缩字 |
+| **AD100/200/300/400/600 ProII & iT 系列** | 15 | AD100ProII、AD200ProII³、AD300/400/600ProII、AD600BMII、iT30Pro 全系、iT32⁴、iT32R⁴ | Cortex-M4 (`.bin` / G3) | 主菜单末尾独立 `KEY` 项（AD100ProII 复用 Delay / iT32R 复用 Trigger Dist） | iT32R 无 AR，官网版保留原厂功率与分组，Test5 保留扩展。其余机型按设备清单支持 AR + 16 组 + 1/1024..1.1/1（AD200ProII 普通 M 与 M HSS 可选 1/8192 实验档，最高可选 1.3/1；iT30Pro 支持全卡口单组调节）+ All-Shoot + 造型灯闪光模式 + 动态缩字 |
 | **V100 / V480 / LuxMaster / V1mid** | 12 | V100 全系、V480 全系、V1midN、LuxMaster | Cortex-M4 (`.bin` / G3) | 独立菜单 `KEY` + 独立 `关闭光控` 开关 | 三层 AR + 16 组 + 1/1024..1.1/1 + NO-OPT + 造型灯闪光模式 |
 | **V1 / V1Pro / V860III 系列** | 16 | V1 全系、V1Pro 全系、V860III 全系 | Cortex-M0 (`.bin`) | C.Fn 末尾独立 `KEY` + 独立 `NO-OPT`（原版 LIGHT 保留） | 三层 AR + 16 组 + 1/1024..1.1/1 + NO-OPT + TX/RX |
 | **AD400/1200/P2400/AD200A/TT350P/G3 新板** | 7 | AD200 Pro VerA、AD400 Pro、AD1200 Pro、P2400、TT350P、**AD600BM (G3)**、**V860II-N (G3)** | Cortex-M0 (`.bin`) | C.Fn 末尾独立 `KEY`（原版 STBY/LIGHT 100% 保留） | 三层 AR（V860II-N G3 支持 Master TX+Slave RX 双端）+ 16 组 + 1/1024..1.1/1（AD200A 可选 1/8192 & 1.3/1）+ TX/RX；**AD600BM (G3) / V860II-N (G3) 均未扩展 1.1/1。AD600BM G3 保持原版 M 档，V860II-N G3 在 main 可扩展至 1/1024（含 HSS）** |
@@ -351,7 +353,7 @@ V9.1.2 AR 安全 12B 帧 (640~768 us > 403.2 us ESP32-S3 IQ 缓冲硬上限):
 <br>
 <sub>³ `AD200ProII_V1.05.bin` 底层同步字代码洞架构（`ad200proii_mask`）由社区作者 **Priestess（[@PriestessVFTS](https://github.com/PriestessVFTS)）** 独立逆向与验证，V9.1.2 在保留原作者架构与署名的基础上升级为独立菜单 KEY 项与全功能增强，详见 [`devices/ad200proii/README.md`](devices/ad200proii/README.md)。</sub>
 <br>
-<sub>⁴ `iT32 V1.18`（X5 联动与 TTL 刷新版 `it32-v1.18-x5-gr-test3`）、圆头版 **`iT32R V1.02`**（`it32r-v1.02-test5`）以及 **`V100 C/N/S/F/O` 全五卡口 RC9 休眠计时修正增强基线**（`v100-rc9-rtc-standby-test1`）均由社区开发者 **T.hiery（[@ggssghatsys-beep](https://github.com/ggssghatsys-beep)）**（[`godox-low-power-firmware`](https://github.com/ggssghatsys-beep/godox-low-power-firmware)）开发并融合进 Studio，工坊界面已为这 7 款机型特化标注 **`T.hiery 开发`** 徽章。</sub>
+<sub>⁴ `iT32 V1.18`（X5 联动与 TTL 刷新版 `it32-v1.18-x5-gr-test3`）、圆头版 **`iT32R V1.02`**（`it32r-v1.02-test5`）以及 **`V100 C/N/S/F/O` 全五卡口 RC9 休眠计时修正增强基线**（`v100-rc9-rtc-standby-test1`）均由社区开发者 **T.hiery（[@ggssghatsys-beep](https://github.com/ggssghatsys-beep)）**（[`godox-low-power-firmware`](https://github.com/ggssghatsys-beep/godox-low-power-firmware)）开发并融合进 Studio，iT32R 仅手动导入 Test5 时标注 **`T.hiery 开发`**。</sub>
 
 > **All-Shoot 群拍与全卡口主控单组调节（PR #52）**：**98 个主控**均可在机内切换单拍（ONE）/ 群拍（ALL），**X3 Pro / V100 / iT30Pro 共 16 款**支持主控单组调节（默认关闭，生成时开启 `group_controls=true` 或 `tx_gr_scroll=true`）。各系列机内入口、分组范围、X5 磁吸同步与复测步骤见 [`docs/SHOOT.md`](docs/SHOOT.md)。
 
@@ -362,7 +364,7 @@ V9.1.2 AR 安全 12B 帧 (640~768 us > 403.2 us ESP32-S3 IQ 缓冲硬上限):
 ## 🧭 闪光灯与引闪器机内图标与界面标识含义
 
 - **常用词**：**M 是手动调光**（自己选亮度，例如 1/32 比 1/16 更暗）；**TTL 是自动调光**（相机根据测光结果调节亮度；使用精准线性 TTL 时，引闪器和接收的灯都要支持，只支持手动调光的灯仍用 M 档）；**HSS 是高速同步**（当快门速度比普通闪光同步速度更快时用它配合快门，相机当前的快门模式也要允许闪光）；**ONE 是单拍，ALL 是群拍**（两个人轮流用同一套灯时各自选群拍，每次拍照前当前引闪器会重新发出自己的亮度设置，群拍不会让相机自动连拍）；**KEY 是配对开关**（使用私有配对时灯和引闪器要用同一把密钥，ON 开、OFF 关，支持 AR 的设备还能阻止旧的引闪信号被重复使用）。
-- **iT32R** 的「引闪 KEY」控制私有配对。旧版的 0-30m 对应 KEY ON，1-80m 对应 KEY OFF。这里不能调节距离。
+- **iT32R** 的「引闪 KEY」控制私有配对。旧版的 0-30m 对应 KEY ON，1-80m 对应 KEY OFF。这里不能调节距离。 官网版和 Test5 都会更新内嵌的 7 份 X5 程序。需要 Test5 的 1/1024、16 组和精细 TTL 时，须导入该版本。
 - **G1 / G2 / G3** 是设备的升级方式，不是型号。G1 用 `.fri`，G2 用 `.dfu`，G3 用 `.bin`（或 HID）。同一型号可能有两代主板，先看官方工具识别成哪一种，不要混刷。
 - **r6 / r7** 是 Windows 工坊的版本号。r7 修复了重启失败，加入更新中心、使用说明页和 G1 驱动；12 月 20 日的修复只需更新内容包，不用重装 r7。
 - **iT30Pro、iT32、iT32 王者荣耀版** 的新增菜单跟随系统语言。中文显示「KEY模式」和「隐藏光控」，英文显示 `KEY` 和 `Hide Opt`。开启「隐藏光控」会关闭 S1/S2 并隐藏光控入口。
@@ -784,7 +786,7 @@ V100C、S、F、O 使用旧版 RC9 增强固件时，主控 Gr 页的 M 档滑�
 <details>
 <summary><b>All-Shoot 群拍怎么开？哪些设备支持？</b></summary>
 
-**98 个主控**都支持机内切换单拍（ONE / 单拍）与群拍（ALL），包括 X3 / X3 Pro、X2T / XPro / XProII、X1T、TT350 / V350、TT685 / V860II / AD360II、V860III / V1 / V1Pro、V480 / V1mid N、V100、iT30Pro、iT32 / iT32R 与 G3 新板等。各系列的机内入口不同（X3 / X3 Pro 在设置里的拍摄模式；X2T / XPro / XProII 在 C.Fn 的 SHOOT；X1T 为 C.Fn-08/09；机顶闪多为 C.Fn 的 SHT/SHOOT；V100 为 All-Shoot 开关；iT30Pro 为 SHT 或 Gr 页的「拍摄模式」；iT32 / iT32R 在主控快捷菜单），完整对照表见 [`docs/SHOOT.md`](docs/SHOOT.md)。
+**98 个主控**都支持机内切换单拍（ONE / 单拍）与群拍（ALL），包括 X3 / X3 Pro、X2T / XPro / XProII、X1T、TT350 / V350、TT685 / V860II / AD360II、V860III / V1 / V1Pro、V480 / V1mid N、V100、iT30Pro、iT32 / iT32R Test5 与 G3 新板等。各系列的机内入口不同（X3 / X3 Pro 在设置里的拍摄模式；X2T / XPro / XProII 在 C.Fn 的 SHOOT；X1T 为 C.Fn-08/09；机顶闪多为 C.Fn 的 SHT/SHOOT；V100 为 All-Shoot 开关；iT30Pro 为 SHT 或 Gr 页的「拍摄模式」；iT32 / iT32R 在主控快捷菜单），完整对照表见 [`docs/SHOOT.md`](docs/SHOOT.md)。
 
 群拍时每次拍摄准备阶段会重发当前主控的组参数，两台主控可各自保留不同的 A–F / 0–9 组设置；关闭组、独立测光与 APP 控制仍保留。它不会启动相机连拍，也不保证两台主控同时发射时绝不冲突。iT30Pro 开启单触点后会退出群拍；需要群拍/TTL/HSS 时请先关闭单触点。iT32 系列与 X5 合体时通过磁吸数据包同步拍摄模式选择，两端都需使用含此功能的固件。
 

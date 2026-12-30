@@ -9,6 +9,11 @@ import common
 from . import x3pro_family
 from .control_code import expand
 from .x3pro_layout import LAYOUTS
+from .x3pro_revision import N_V114_REISSUE_SIZE
+
+
+def _matches_size(device_id, size):
+    return size == LAYOUTS[device_id].size or (device_id == "x3pron" and size == N_V114_REISSUE_SIZE)
 
 OPTION = {
     "id": "group_controls",
@@ -63,7 +68,7 @@ def patches(device_id="x3pros") -> list[tuple[int, bytes, bytes, str]]:
 
 def apply(image: bytes, log: list[dict], device_id="x3pros") -> bytes:
     """The caller has already verified the exact image and base options."""
-    if len(image) != LAYOUTS[device_id].size:
+    if not _matches_size(device_id, len(image)):
         raise ValueError("X3 Pro 单组调节镜像大小不符")
     buf = bytearray(image)
     for address, before, after, name in patches(device_id):
@@ -80,7 +85,7 @@ def apply(image: bytes, log: list[dict], device_id="x3pros") -> bytes:
 
 def verify_and_restore(image: bytes, enabled: bool | None, device_id="x3pros") -> tuple[bytes, list[tuple[bool, str]]]:
     """Check every byte before removing this layer for the base verifier."""
-    if len(image) != LAYOUTS[device_id].size:
+    if not _matches_size(device_id, len(image)):
         return image, [(False, "X3 Pro 固件长度不符")]
     detected = image[START - BASE:START - BASE + 4] != b"\xff" * 4
     if enabled is None:
@@ -100,7 +105,7 @@ def verify_and_restore(image: bytes, enabled: bool | None, device_id="x3pros") -
 
 def device_dict(spec):
     device = x3pro_family.make_device_dict(spec)
-    if LAYOUTS[spec.device_id].size != spec.image_size:
+    if not _matches_size(spec.device_id, spec.image_size):
         raise ValueError("X3 Pro 单组调节版本不匹配")
     return {**device, "options": [*device["options"], OPTION]}
 

@@ -6,7 +6,7 @@
   - 支持全部 5 个官方 X3 Pro 固件：
       * x3pro_c: X3pro_C_v1.22_app.bin (1,941,020 B)
       * x3pro_s: X3pro_S_v1.11_app.bin (1,931,868 B)
-      * x3pro_n: X3pro_N_v1.14_app.bin (1,939,048 B)
+      * x3pro_n: X3pro_N_v1.14_app.bin (1,939,048 / 1,938,720 B)
       * x3pro_f: X3pro_F_v1.08_app.bin (1,935,892 B)
       * x3pro_o: X3pro_O_v1.08_app.bin (1,931,404 B)
   - 注入代码严格锁死在 Flash `0x081D0000..0x081E7FFF`（全 5 版 100% 0xFF 且 0 引用），
@@ -42,6 +42,7 @@ if _HERE not in sys.path:
     sys.path.insert(0, _HERE)
 
 import container  # noqa: E402
+from families.x3pro_revision import N_V114_REISSUE_SHA, N_V114_REISSUE_SIZE  # noqa: E402
 
 # ===========================================================================
 # 常量与内存地图（全 5 版统一）
@@ -2458,14 +2459,21 @@ def build_patch_plan(spec: X3ProLedSpec) -> Tuple[List[Tuple[int, bytes, bytes, 
     return patches, syms
 
 
+def image_spec(ver_id: str, data: bytes) -> X3ProLedSpec:
+    vid = resolve_ver_id(ver_id)
+    spec = SPECS[vid]
+    if vid == "x3pro_n" and len(data) == N_V114_REISSUE_SIZE:
+        return dataclasses.replace(spec, image_size=N_V114_REISSUE_SIZE, orig_sha256=N_V114_REISSUE_SHA)
+    return spec
+
+
 def apply_led_prog(data: bytes, ver_id: str) -> Tuple[bytes, Dict]:
     """对原版固件或已打 keypatch 私有密钥补丁的固件执行原位补丁。
 
     返回 (patched_bytes, metadata)。长度与输入分毫不差。
     """
     vid = resolve_ver_id(ver_id)
-    spec = SPECS[vid]
-
+    spec = image_spec(vid, data)
     if len(data) != spec.image_size:
         raise ValueError("%s 固件长度不匹配: 实际 %d, 期望 %d"
                          % (vid, len(data), spec.image_size))

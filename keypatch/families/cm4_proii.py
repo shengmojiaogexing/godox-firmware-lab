@@ -1433,6 +1433,7 @@ class IT30ProSpec:
     id_ram_addr: int | None = None
     x5_subs: tuple[X5SubSpec, ...] = ()
     ext: ITExtSpec | None = None
+    radio_only: bool = False  # Factory iT32R has no Test5 UI, EV receiver or X5 toggle.
 
 
 # ==============================================================================
@@ -7214,6 +7215,11 @@ def _plan_it(
             "内嵌 X5 %s Flash 读出上限 0x63 -> 0xE3（保留 bit7 KEY_ON 持久化）" % sub.name,
         ))
 
+    if spec.radio_only:
+        if spec.device_id != "it32r" or spec.ext is not None or ext_patches:
+            raise ValueError("固件配置与原厂 iT32R 不匹配")
+        return patches, addrs
+
     if spec.x5_subs:
         from . import shoot_x5
         patches.extend(shoot_x5.patches(spec, BASE))
@@ -9807,8 +9813,15 @@ def verify_spec(
         res.append((bool(ok), msg))
 
     check(len(patched) == spec.file_size, "文件长度 %d B 与原版完全一致" % len(patched))
+    if len(patched) != spec.file_size:
+        return res
 
     orig_file = orig_image if orig_image is not None else _resolve_original(device_info)
+    if orig_image is None and orig_file is not None and device_info.get("alternate_sha256"):
+        # A manual import may be a different registered revision from the local cache.
+        other = {device_info["sha256"], device_info["alternate_sha256"]} - {spec.file_sha256}
+        if hashlib.sha256(orig_file).hexdigest() in other:
+            orig_file = None
     if isinstance(spec, ProIIStudioSpec):
         payload = patched
         patches, syms = _plan_proii(spec, key, orig_data=orig_file, opts=norm_opts)
@@ -9819,6 +9832,8 @@ def verify_spec(
             "G3 V2.0 容器 MD5/魔数/内嵌文件名(%s)/payload(%d B) 校验通过"
             % (cinfo["name"], cinfo["payload"]),
         )
+        if not res[-1][0]:
+            return res
         payload = patched[:spec.payload_size]
         orig_pl = orig_file[:spec.payload_size] if orig_file is not None else None
         patches, syms = _plan_it(spec, key, orig_payload=orig_pl, opts=norm_opts)
@@ -9842,13 +9857,23 @@ def verify_spec(
         hashlib.sha256(unpatched).hexdigest() == want_pl_sha,
         "还原补丁区后与原版 payload sha256 完全一致（100%% 可逆无越界改动）",
     )
+    if isinstance(spec, IT30ProSpec) and device_info.get("alternate_sha256"):
+        restored = container.build(bytes(unpatched), spec.embedded_name)
+        check(hashlib.sha256(restored).hexdigest() == spec.file_sha256, "还原 G3 后完整文件与指定版本一致")
+        if orig_file is None:
+            orig_file = restored
     if orig_file is None:
         check(True, "提示: 本地未放置原版固件 %s，跳过逐字节 diff 校验" % device_info["image"])
+    elif len(orig_file) != spec.file_size:
+        check(False, "本地原版固件长度异常")
     else:
         orig_payload = orig_file if isinstance(spec, ProIIStudioSpec) else orig_file[:spec.payload_size]
         diff = {i for i in range(len(payload)) if payload[i] != orig_payload[i]}
         check(diff <= allowed and len(diff) > 0, "payload 差异 %d B，100%% 落在允许补丁区内" % len(diff))
 
+    # Do not execute a corrupt image, even if only the changed bytes are invalid.
+    if not all(ok for ok, _ in res):
+        return res
     # 3) Unicorn 真机器码执行验证（惰性导入）
     try:
         import unicorn  # noqa: F401
@@ -9999,6 +10024,9 @@ def verify_spec(
             "Unicorn 全部 %d 份内嵌 X5 Cortex-M0 子固件: ID∈%r KEY-OFF(50024/(ID+1)) / KEY-ON(KEY^(ID&0x7F)) 100%% 互异且一致"
             % (len(spec.x5_subs), TEST_IDS),
         )
+
+    if spec.radio_only:
+        return res
 
     _verify_it_ext(payload, spec, key, norm_opts, syms, check)
     extended = norm_opts.get("unlock_1024") or spec.device_id in ("it32", "it32r")

@@ -1147,7 +1147,9 @@ class TestCliAndStudioApi(unittest.TestCase):
                     t_row = next((r for r in devs_res["devices"] if r["id"] == tid), None)
                     self.assertIsNotNone(t_row, tid)
                     assert t_row is not None
-                    self.assertEqual(t_row.get("contributor"), "T.hiery", tid)
+                    test5 = tid == "it32r" and t_row["firmware"]["different_revision"]
+                    expected = "T.hiery" if tid != "it32r" or test5 else ""
+                    self.assertEqual(t_row.get("contributor"), expected, tid)
 
                 rar_req = urllib.request.Request(
                     f"{base}/api/key/random-ar",
@@ -1259,7 +1261,9 @@ class TestCliAndStudioApi(unittest.TestCase):
                     t_row = next((r for r in devs_res["devices"] if r["id"] == tid), None)
                     self.assertIsNotNone(t_row, tid)
                     assert t_row is not None
-                    self.assertEqual(t_row.get("contributor"), "T.hiery", tid)
+                    test5 = tid == "it32r" and t_row["firmware"]["different_revision"]
+                    expected = "T.hiery" if tid != "it32r" or test5 else ""
+                    self.assertEqual(t_row.get("contributor"), expected, tid)
 
                 rar_req = urllib.request.Request(
                     f"{base}/api/key/random-ar",

@@ -33,8 +33,8 @@ UPDATE_BASE = os.environ.get("OPENFLASH_UPDATE_BASE", "https://studio.zero-ai.cl
 CHANNEL = os.environ.get("OPENFLASH_CHANNEL", "stable")
 PLATFORM_WINDOWS = "windows"
 PLATFORM_ANDROID = "android"
-CORE_VERSION_WINDOWS = "9.1.2-r12"
-CORE_VERSION_ANDROID = "4.4.1"
+CORE_VERSION_WINDOWS = "9.1.2-r13"
+CORE_VERSION_ANDROID = "4.4.2"
 # Only dated, commit-addressed GitHub sync snapshots are comparable with this build.
 BUNDLED_RULES_DATE = "2026.12.31"
 

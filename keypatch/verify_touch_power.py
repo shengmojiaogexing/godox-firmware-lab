@@ -90,7 +90,7 @@ def _return(cpu, pc, size, data):
 
 
 class _Slider:
-    def __init__(self, d, region, hss, step, src, scroll):
+    def __init__(self, d, region, hss, step, src, scroll, *, factory_it32r=False):
         self.d = d
         self.region = region
         u = self.u = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
@@ -111,6 +111,11 @@ class _Slider:
         self.thirds = self.hflag + (10 if w else 8)
         self.mode = ext.mode_ram if ext else R + 0xAFB
         self.pow = 0x1000FF20 if d in ("it32", "it32r") else ext.mpwr_ram
+        if factory_it32r:
+            self.pow = R + 0xB07
+            # Original master-row redraw. Keep the getter, bar and actual
+            # position conversion live in both factory and Test5 callbacks.
+            graphics.append(0x4FD50)
         self.ui = R + t
         self.prev = (
             R
@@ -349,6 +354,16 @@ class TouchPower(unittest.TestCase):
         for d in _IT:
             with self.subTest(device=d):
                 orig = _original(d)
+                if d == "it32r" and load(d).is_official(orig):
+                    image = load(d).apply(orig, 0x5261)[0]
+                    for region in "MRT":
+                        for step in (0, 1):
+                            for hss, limit in ((0, 70), (1, 40)):
+                                with self.subTest(role=region, thirds=step, hss=hss):
+                                    for source in (orig, image):
+                                        slider = _Slider(d, region, hss, step, source, False, factory_it32r=True)
+                                        self.check_motion(slider, limit, step, hss, True)
+                    continue
                 variants = [({}, 100)]
                 if d not in ("it32", "it32r"):
                     variants.append(({"unlock_1024": False}, 70))

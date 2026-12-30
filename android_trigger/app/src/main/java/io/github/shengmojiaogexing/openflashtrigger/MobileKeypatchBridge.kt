@@ -2,8 +2,6 @@ package io.github.shengmojiaogexing.openflashtrigger
 
 import android.content.Context
 import com.chaquo.python.PyObject
-import com.chaquo.python.Python
-import com.chaquo.python.android.AndroidPlatform
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -41,7 +39,9 @@ object MobileKeypatchBridge {
         val urls: List<String>,
         val containerBuiltin: Boolean,
         val options: List<DeviceOptionSpec>,
-        val alternateStockSha256: String = ""
+        val alternateStockSha256: String = "",
+        val officialSha256: String = "",
+        val rarSha256: Set<String> = emptySet()
     ) {
         fun toCatalogItem(): FirmwarePatcher.DeviceCatalogItem =
             FirmwarePatcher.DeviceCatalogItem(
@@ -58,6 +58,8 @@ object MobileKeypatchBridge {
                 version = version,
                 stockSha256 = stockSha256,
                 alternateStockSha256 = alternateStockSha256,
+                officialSha256 = officialSha256,
+                rarSha256 = rarSha256,
                 stockSize = 0,
                 expectedFilename = expectedFilename,
                 urls = urls
@@ -69,10 +71,7 @@ object MobileKeypatchBridge {
 
     @Synchronized
     private fun pyModule(context: Context): PyObject {
-        if (!Python.isStarted()) {
-            Python.start(AndroidPlatform(context.applicationContext))
-        }
-        return Python.getInstance().getModule("mobile_studio_api")
+        return OpenFlashApplication.python(context).getModule("mobile_studio_api")
     }
 
     fun loadAllDevices(context: Context): List<FullDeviceMeta> {
@@ -126,6 +125,8 @@ object MobileKeypatchBridge {
                     version = o.optString("version", ""),
                     stockSha256 = o.optString("stock_sha256", ""),
                     alternateStockSha256 = o.optString("alternate_stock_sha256", ""),
+                    officialSha256 = o.optString("official_sha256", ""),
+                    rarSha256 = FirmwarePatcher.rarDigests(o),
                     expectedFilename = o.optString("expected_filename", ""),
                     urls = urls,
                     containerBuiltin = o.optBoolean("container_builtin", false),

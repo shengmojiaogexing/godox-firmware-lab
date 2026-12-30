@@ -140,7 +140,9 @@ def _arm(model, original, *, stock=False):
         p = cm4_proii.PROII_NTTL_SPECS[model]
         return [p["p1_fn"], p["p2_fn"]], p["ttl"], p["brand"], {p["grp_s"] + p["grp_off"]: 0}
     if model == "it32r":
-        return [0x08026900], 0x1000FF49, 0x20000B89, {0x20000828: 4, 0x2000082A: 10, 0x20000B3D: 1}
+        # Only Test5 relocates group A to CCM RAM.
+        group_a = 0x20000B4E if load(model).is_official(original) else 0x1000FF49
+        return [0x08026900], group_a, 0x20000B89, {0x20000828: 4, 0x2000082A: 10, 0x20000B3D: 1}
     p = (cm4_v100.NATIVE_TTL_RX_SPECS | cm4_proii.IT_NTTL_SPECS)[model]
     init = {p["rx_s"]: 4, p["rx_s"] + 2: 10, p["cur_g"]: 1}
     energy = p.get("ttl_arr", p.get("ttl")) + 1
@@ -825,6 +827,7 @@ class DirectEV(unittest.TestCase):
                     opts = {"tx_gr_scroll": True} if gr else None
                     image = m.apply(source, 0x5261, options=opts)[0]
                     handlers, energy, _, memory = _arm(name, source)
+                    factory = name == "it32r" and m.is_official(source)
                     base = m.DEVICE["base"]
                     stock, rx = (_selector_cpu(b, base, memory) for b in (source, image))
                     for hs, (start, scale) in enumerate(sites):
@@ -854,11 +857,16 @@ class DirectEV(unittest.TestCase):
                             _prop(cpu, handlers[0], 80, 0xB3, hs)
                         for value in range(256):
                             _prop(rx, handlers[0], 10, 0xE5, value)
+                            if factory:
+                                _prop(stock, handlers[0], 10, 0xE5, value)
                             if hs:
                                 for cpu in (stock, rx):
                                     _prop(cpu, handlers[0], 80, 0xC0, 1)
                             expected = min(100, max(0, (5 * (value - 112) + 1) // 4))
-                            self.assertEqual(lookup(rx), expected, (hs, value))
+                            if factory:
+                                self.assertEqual(lookup(rx), lookup(stock), (hs, value))
+                            else:
+                                self.assertEqual(lookup(rx), expected, (hs, value))
                             for cpu in (stock, rx):
                                 _prop(cpu, handlers[0], 10, 0xB9, value)
                             self.assertEqual(verify_hss._byte(rx, energy), value)
@@ -1050,6 +1058,16 @@ class DirectEV(unittest.TestCase):
                         self.assertEqual(original[addr - base:addr - base + len(tail)], tail)
                 handlers = _avr(d, image) if d in avr_direct.RX else _thumb(d, original, image)
                 for receive in handlers:
+                    if d == "it32r" and load(d).is_official(original):
+                        # The factory receiver has no Test5 Direct EV handler.
+                        # Compare *each* property and the subsequent normal TTL shot.
+                        control = next(_thumb(d, original, original, stock=True))
+                        for sync, props in frames:
+                            for prop in [(80, 0xC0, 3), (10, 0xB9, 0x77), *props, (10, 0xB9, 0x55)]:
+                                if prop[1] != 0xB4:
+                                    self.assertEqual(receive(*prop), control(*prop), (sync, prop))
+                            self.assertEqual(receive(11, 0xB9, 0xAA)[0], 0x55)
+                        continue
                     self.check_handoff(d, receive)
                     for sync, props in frames:
                         hss = sync == 26

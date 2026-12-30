@@ -3,7 +3,7 @@
 """studio/fw_fetcher.py — 神牛官方固件自动拉取与 SHA-256 校验安装引擎。
 
 纯 Python 3.11 标准库实现（零外部 pip 依赖）：
-  - 读取 studio/official_sources.json 中的 122 台设备官方下载源；
+  - 读取 studio/official_sources.json 中已核对的神牛官方下载源；
   - 单设备粒度互斥锁，避免并发请求重复下载同一设备固件；
   - 支持直接二进制（.bin/.dfu/.fri）、.zip（含嵌套 zip 与 CP437/GB18030 文件名解码）、
     .rar（自动探测系统 tar.exe / 7z / UnRAR / WinRAR）以及官网实时页面抓取兜底；
@@ -51,12 +51,13 @@ HTTP_HEADERS = {
     "User-Agent": USER_AGENT,
     "Accept": "*/*",
     "Accept-Language": "en-US,en;q=0.9,zh-CN;q=0.8",
+    "Cache-Control": "no-cache",
 }
 
 MAX_ARCHIVE_BYTES = 64 * 1024 * 1024
 MAX_NESTED_DEPTH = 4
 _CRAWL_CACHE_TTL = 120.0
-_CRAWL_MAX_PAGES = 12
+_CRAWL_MAX_PAGES = 32
 _CRAWL_MAX_CANDIDATES = 6
 
 _FALLBACK_META = {
@@ -128,6 +129,7 @@ def get_sources() -> dict[str, dict]:
             "page_url": v.get("page_url", ""),
             "expected_filename": v.get("expected_filename", ""),
             "sha256": v.get("sha256", ""),
+            "rar_sha256": list(v.get("rar_sha256") or []),
             "version": v.get("version", ""),
             "title": v.get("title", ""),
         }
@@ -222,15 +224,16 @@ def _build_device_status(device_id: str, mod, src_entry: dict | None) -> dict:
             size = len(raw)
         except OSError:
             present = False
-    expected_sha = _download_digest(mod, meta, src_entry)
-    if present and actual_sha and actual_sha == meta["sha256"]:
+    download_sha = _download_digest(mod, meta, src_entry)
+    expected_sha = download_sha
+    if actual_sha and actual_sha in (meta["sha256"], mod.DEVICE.get("alternate_sha256")):
         expected_sha = actual_sha
     matches = bool(present and expected_sha and actual_sha == expected_sha)
 
     urls = [u for u in ((src_entry or {}).get("urls") or []) if isinstance(u, str) and u.strip()]
     page_url = (src_entry or {}).get("page_url") or ""
     fetchable = bool(expected_sha and len(expected_sha) == 64 and abs_path and (urls or page_url))
-    version = meta["version"] or (src_entry or {}).get("version", "")
+    version = (src_entry or {}).get("version") or mod.DEVICE.get("stock_version", "")
 
     return {
         "id": device_id,
@@ -238,6 +241,9 @@ def _build_device_status(device_id: str, mod, src_entry: dict | None) -> dict:
         "kind": meta["kind"],
         "model": meta["model"],
         "version": version,
+        "firmware_version": meta["version"],
+        "official_sha256": download_sha if fetchable else None,
+        "different_revision": bool(matches and fetchable and actual_sha != download_sha),
         "expected_filename": expected_fn,
         "path": _rel_path(abs_path) if abs_path else image,
         "expected_sha256": expected_sha or None,
@@ -301,8 +307,10 @@ def get_source_info(device_id: str) -> dict:
 # --------------------------------------------------------------------------- #
 def _encode_url(url: str) -> str:
     sp = urllib.parse.urlsplit(url.strip())
-    if sp.scheme.lower() not in ("http", "https") or not sp.netloc:
-        raise ValueError("不支持的下载 URL: %r" % url)
+    if sp.scheme.lower() != "https" or sp.netloc.lower() not in {
+        "www.godox.com", "www.godox.com.cn", "godox.com", "godox.com.cn"
+    }:
+        raise ValueError("固件下载仅接受神牛官网 HTTPS 链接")
     return urllib.parse.urlunsplit((
         sp.scheme.lower(),
         sp.netloc,
@@ -310,6 +318,15 @@ def _encode_url(url: str) -> str:
         sp.query,
         "",
     ))
+
+
+class _GodoxRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return super().redirect_request(req, fp, code, msg, headers, _encode_url(newurl))
+
+
+def _open_official(req, timeout):
+    return urllib.request.build_opener(_GodoxRedirect()).open(req, timeout=timeout)
 
 
 def _looks_like_html(head: bytes) -> bool:
@@ -328,7 +345,7 @@ def _download_to_temp(url: str, tmp_dir: str, timeout: float = 30.0) -> tuple[st
     first_chunk = b""
     try:
         with os.fdopen(fd, "wb") as out_fh:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
+            with _open_official(req, timeout) as resp:
                 final_url = resp.geturl() or encoded
                 while True:
                     chunk = resp.read(65536)
@@ -751,7 +768,9 @@ def _parse_listing_page(body: str, page_url: str) -> tuple[list[dict], str | Non
 
         version = span_ver
         if not version:
-            mv = re.search(r"\b(V\d+(?:\.\d+)+[a-zA-Z0-9_-]*)", full_title, re.I)
+            # Chinese listings also use "iT32R_V1.02" and integer "V07".
+            # A model name like V1mid must never be parsed as its version.
+            mv = re.search(r"(?:^|[\s_）)])(V\d+(?:\.\d+)*)(?![a-zA-Z0-9])", full_title, re.I)
             if mv:
                 version = mv.group(1)
         items.append({
@@ -782,8 +801,12 @@ def _fetch_listing_cached(page_url: str, timeout: float = 20.0) -> tuple[list[di
             return cached[1], cached[2]
 
     req = urllib.request.Request(_encode_url(page_url), headers=HTTP_HEADERS)
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        html_text = resp.read().decode("utf-8", "replace")
+    with _open_official(req, timeout) as resp:
+        limit = 4 * 1024 * 1024
+        data = resp.read(limit + 1)
+        if len(data) > limit:
+            raise ValueError("固件列表页超过 4 MB")
+        html_text = data.decode("utf-8", "replace")
     items, next_url = _parse_listing_page(html_text, page_url)
 
     with _crawl_lock:
@@ -811,7 +834,7 @@ def _normalize_model_key(text: str) -> tuple[str, str]:
     m = re.sub(r"^Godox\s+", "", t, flags=re.I).strip()
     m = re.sub(r"\s*(?:Firmware|固件).*$", "", m, flags=re.I).strip()
     m = re.sub(r"[（(].*?[）)]", "", m).strip()
-    m = re.sub(r"\s+V\d+(?:\.\d+)*.*$", "", m, flags=re.I).strip()
+    m = re.sub(r"[\s_]+V\d+(?:\.\d+)*(?![a-zA-Z0-9]).*$", "", m, flags=re.I).strip()
     base = re.sub(r"[\s\-_/]+", "", m).upper()
     return base, variant
 
@@ -820,7 +843,6 @@ def _candidate_listing_pages(kind: str, page_url: str) -> list[str]:
     if kind == "trigger":
         defaults = [
             "https://www.godox.com/firmware-control-system/",
-            "https://www.godox.com/firmware-trigger/",
             "https://www.godox.com.cn/firmware-G3/",
             "https://www.godox.com.cn/firmware-G2/",
             "https://www.godox.com.cn/firmware-G1/",
@@ -867,10 +889,17 @@ def _crawl_fallback_urls(
         target_keys.add(("AD200PRO", "_VERA"))
         target_bases.add("AD200PRO")
 
-    want_ver = re.sub(r"[^0-9.]", "", meta.get("version") or (src_entry or {}).get("version", ""))
+    # meta.version is the OpenFlash build, not the manufacturer release.
+    want_ver = re.sub(r"[^0-9.]", "", (src_entry or {}).get("version") or "")
     page_url = (src_entry or {}).get("page_url") or ""
     listing_roots = _candidate_listing_pages(meta.get("kind", "flash"), page_url)
 
+    # X1R-N/S can have identical model AND version on different boards.
+    # Never stop at a URL already known to belong to another board. The
+    # same ZIP can be registered for two models (both iT32 editions).
+    own = set((src_entry or {}).get("urls") or [])
+    other = {url for did, entry in _load_sources().items() if did != device_id
+             for url in (entry.get("urls") or [])} - own
     scored: list[tuple[int, str]] = []
     seen_urls = set(tried_urls)
     visited_pages: set[str] = set()
@@ -887,19 +916,25 @@ def _crawl_fallback_urls(
                 break
             for it in items:
                 dl = it.get("download_url") or ""
-                if not dl or dl in seen_urls:
+                if not dl or dl in seen_urls or dl in other:
+                    continue
+                try:
+                    _encode_url(dl)
+                except ValueError:
                     continue
                 b, v = _normalize_model_key(it.get("full_title", ""))
                 if "_WZ" in dl.upper() and not v:
                     v = "_WZ"
-                if (b, v) in target_keys:
+                if dl in own:
+                    score = 150
+                elif (b, v) in target_keys:
                     score = 100
                 elif b in target_bases:
                     score = 50
                 else:
                     continue
                 it_ver = re.sub(r"[^0-9.]", "", it.get("version", ""))
-                if want_ver and it_ver and it_ver.rstrip("0").rstrip(".") == want_ver.rstrip("0").rstrip("."):
+                if want_ver and it_ver == want_ver:
                     score += 30
                 seen_urls.add(dl)
                 scored.append((score, dl))
@@ -949,6 +984,40 @@ def atomic_write_firmware(dst_path: str, data: bytes, expected_sha256: str) -> N
             pass
 
 
+def install_firmware(dst_path: str, data: bytes, expected_sha256: str, info: dict) -> str | None:
+    """Preserve a different registered input when switching revisions under the device lock."""
+    if _sha256_hex(data) != expected_sha256:
+        raise ValueError("拒绝安装校验未通过的固件")
+    backup = None
+    alternate = info.get("alternate_sha256")
+    if alternate and os.path.isfile(dst_path):
+        previous = common.read_file(dst_path)
+        digest = _sha256_hex(previous)
+        if digest != expected_sha256 and digest in (info.get("sha256"), alternate):
+            backup = _safe_target_path(os.path.join(
+                os.path.dirname(dst_path), "revisions", digest, os.path.basename(dst_path)))
+            if os.path.exists(backup):
+                if _sha256_hex(common.read_file(backup)) != digest:
+                    raise OSError("已有版本备份校验失败，已取消切换")
+            else:
+                atomic_write_firmware(backup, previous, digest)
+                if _sha256_hex(common.read_file(backup)) != digest:
+                    raise OSError("固件备份核对失败，已取消切换")
+    atomic_write_firmware(dst_path, data, expected_sha256)
+    return _rel_path(backup) if backup else None
+
+
+def read_official_archive(path, name, source, expected_sha, expected_filename, tmp_dir):
+    """Check known RAR containers before invoking an external archive utility."""
+    pinned = (source or {}).get("rar_sha256")
+    if pinned:
+        with open(path, "rb") as stream:
+            head = stream.read(16)
+        if _is_rar_head(head, name) and _sha256_hex(common.read_file(path)) not in pinned:
+            raise ValueError("官网 RAR 与登记的压缩包不一致，未解压。可手动导入已核对的固件文件")
+    return _extract_matching_payload(path, name, expected_sha, expected_filename, tmp_dir, depth=0)
+
+
 def fetch_one(
     device_id: str,
     *,
@@ -959,6 +1028,8 @@ def fetch_one(
     """单设备官方固件拉取：校验本地 -> 尝试官方直链 -> 实时页面抓取兜底 -> SHA-256 原子落盘。"""
     mod = _load_device(device_id)
     if mod is None:
+        if device_id in _device_ids():
+            raise ValueError("设备模块加载失败: %s" % device_id)
         raise ValueError("未知设备: %s" % device_id)
 
     sources = _load_sources()
@@ -1004,60 +1075,51 @@ def fetch_one(
         errors: list[str] = []
 
         with tempfile.TemporaryDirectory(prefix=f"godox-fw-{device_id}-") as tmp_dir:
-            # 1) 优先尝试 official_sources.json 预置直链
-            for url in urls:
-                tried_urls.add(url)
-                try:
-                    dl_path, final_url = _download_to_temp(url, tmp_dir, timeout=timeout)
-                    orig_name = os.path.basename(urllib.parse.unquote(urllib.parse.urlsplit(final_url).path)) or url
-                    payload, member = _extract_matching_payload(
-                        dl_path, orig_name, expected_sha, expected_fn, tmp_dir, depth=0
-                    )
-                    atomic_write_firmware(dst_path, payload, expected_sha)
+            def attempt(candidates, source):
+                for url in candidates:
+                    if url in tried_urls:
+                        continue
+                    tried_urls.add(url)
+                    try:
+                        dl_path, final_url = _download_to_temp(url, tmp_dir, timeout=timeout)
+                        orig_name = os.path.basename(urllib.parse.unquote(urllib.parse.urlsplit(final_url).path)) or url
+                        payload, member = read_official_archive(
+                            dl_path, orig_name, src_entry, expected_sha, expected_fn, tmp_dir)
+                    except Exception as exc:  # Individual mirrors can fail at HTTP, codec or extractor level.
+                        errors.append(f"{url}: {exc}")
+                        continue
+                    # Do not try another mirror on a local backup or disk failure.
+                    try:
+                        backup = install_firmware(dst_path, payload, expected_sha, mod.DEVICE)
+                    except (OSError, ValueError) as exc:
+                        return {"ok": False, "device": device_id, "status": "failed",
+                                "error": f"保存固件失败: {exc}"}
                     return {
+                        "backup": backup,
                         "ok": True,
                         "device": device_id,
                         "status": "downloaded",
-                        "source": "official_url",
+                        "source": source,
                         "url": final_url,
                         "path": rel_dst,
                         "sha256": expected_sha,
                         "size": len(payload),
                         "archive_member": member,
                     }
-                except Exception as exc:  # noqa: BLE001
-                    errors.append(f"{url}: {exc}")
+                return None
 
-            # 2) 预置直链全部失效时，若开启 crawl_fallback 则实时抓取官网列表页兜底
+            result = attempt(urls, "official_url")
+            if result is not None:
+                return result
             if crawl_fallback:
                 try:
                     fb_urls = _crawl_fallback_urls(device_id, meta, src_entry, tried_urls, timeout=timeout)
                 except Exception as exc:  # noqa: BLE001
-                    fb_urls = []
                     errors.append(f"crawl_fallback: {exc}")
-
-                for url in fb_urls:
-                    tried_urls.add(url)
-                    try:
-                        dl_path, final_url = _download_to_temp(url, tmp_dir, timeout=timeout)
-                        orig_name = os.path.basename(urllib.parse.unquote(urllib.parse.urlsplit(final_url).path)) or url
-                        payload, member = _extract_matching_payload(
-                            dl_path, orig_name, expected_sha, expected_fn, tmp_dir, depth=0
-                        )
-                        atomic_write_firmware(dst_path, payload, expected_sha)
-                        return {
-                            "ok": True,
-                            "device": device_id,
-                            "status": "downloaded",
-                            "source": "crawl_fallback",
-                            "url": final_url,
-                            "path": rel_dst,
-                            "sha256": expected_sha,
-                            "size": len(payload),
-                            "archive_member": member,
-                        }
-                    except Exception as exc:  # noqa: BLE001
-                        errors.append(f"{url}: {exc}")
+                else:
+                    result = attempt(fb_urls, "crawl_fallback")
+                    if result is not None:
+                        return result
 
         err_msg = "; ".join(errors[-3:]) if errors else "未配置官方下载源且抓取未找到匹配固件"
         return {

@@ -23,6 +23,7 @@ from __future__ import annotations
 import hashlib
 import importlib
 import os
+import threading
 
 # 已注册的设备 id（顺序 = CLI / studio 里的展示顺序；含分卡口和硬件版本的目标）。
 DEVICE_IDS = [
@@ -75,6 +76,11 @@ ERRORS: list[dict] = []
 # v2: 新增 options / usage / features.options 字段（完全向后兼容 v1）。
 SCHEMA_VERSION = 2
 
+# Several device families define dataclasses on first import. Loading two
+# families concurrently can expose a partially initialized shared dependency
+# (typing.ClassVar). Only serialize registration, never downloads or patching.
+_IMPORT_LOCK = threading.RLock()
+
 
 def _record_error(device_id: str, stage: str, exc) -> dict:
     item = {
@@ -89,7 +95,8 @@ def _record_error(device_id: str, stage: str, exc) -> dict:
 def _import_device(device_id: str):
     """导入设备模块，返回 (module, error_str)。任何异常都转成字符串，不向外抛。"""
     try:
-        return importlib.import_module(__name__ + "." + device_id), None
+        with _IMPORT_LOCK:
+            return importlib.import_module(__name__ + "." + device_id), None
     except Exception as exc:  # noqa: BLE001 —— 加载失败也要能列其它设备
         return None, "%s: %s" % (type(exc).__name__, exc)
 

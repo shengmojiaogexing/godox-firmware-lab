@@ -15,7 +15,7 @@
  *   [2] app.js MOCK_MODELS：4 条 trigger 必须 1/256、3 条 X3 必须 1/512
  *   [3] app.js stockMinLabel 纯函数：单选/多选一致/多选混合/空选/未知 id
  *   [4] index.html 批量下拉：中性文案「原厂（按机型）」，不得写成 X3 专属
- *   [5] server.py _build_feature_summary：x3s 与 x2tc 都用「随机型不同」的通用表述
+ *   [5] server.py _build_feature_summary：27 个引闪器分别核对原厂下限与最大功率选项
  *
  * 做法：app.js 是零依赖 IIFE，末尾把 `window.StudioApp` 挂出来，因此这里在 Node 里
  * 提供最小 `window` 后直接 eval，再用 Python 侧 dump 的真实 DEVICE 声明填充
@@ -92,7 +92,7 @@ print(json.dumps({
     "devices": devs,
     "trigger": sorted(trig),
     "x3": sorted(x3),
-    "feature": {"x3s": power_card("x3s"), "x2tc": power_card("x2tc")},
+    "feature": {did: power_card(did) for did in devs},
 }, ensure_ascii=True))
 `;
 
@@ -234,18 +234,22 @@ check('批量下拉的 stock 选项文案含「按机型」',
 check('index.html 不得再出现「X3 系列 1/512」这种机型专属写法',
   html.indexOf('X3 系列 1/512') === -1, '仍存在');
 
-/* ------------------------------------------- [5] server 功能摘要通用表述 */
-console.log('\n[5] server.py _build_feature_summary：不猜单一原厂下限');
-for (const id of ['x3s', 'x2tc']) {
+/* ------------------------------------------- [5] server 按实际选项显示 */
+console.log('\n[5] server.py _build_feature_summary 按机型区分原厂功率');
+for (const id of [...X3, ...TRIGGER]) {
   const cards = D.feature[id] || [];
-  const card = cards[0] || {};
-  const text = String(card.name || '') + ' ' + String(card.effect || '');
-  check(id + ' 有「超低功率解锁」功能卡', cards.length === 1,
-    '实际 ' + cards.length + ' 张：' + JSON.stringify(cards.map((c) => c.name)));
-  check(id + ' 摘要含「随机型不同」的通用表述', text.indexOf('随机型不同') !== -1, text);
-  check(id + ' 摘要不得把原厂下限写死为单一数字',
-    text.indexOf('原厂下限 1/512，滚轮仅') === -1 && text.indexOf('原厂下限 1/256，滚轮仅') === -1,
-    text);
+  const minimum = cards.filter(c => c.name.includes('最低功率'));
+  const maximum = cards.filter(c => c.name.includes('最高功率'));
+  const want = X3.includes(id) ? '1/512' : '1/256';
+  const wrong = X3.includes(id) ? '1/256' : '1/512';
+  const label = minimum[0]?.name || '';
+  check(id + ' 分开显示最低和最高功率', minimum.length === 1 && maximum.length === 1,
+    JSON.stringify(cards.map(c => c.name)));
+  check(id + ' 原版下限显示为 ' + want, label.includes(want + ' 原版') &&
+    !label.includes(wrong + ' 原版'), label);
+  const option = D.devices[id].options.find(o => o.id === 'min_power');
+  check(id + ' 说明与实际机型声明一致', label === option.label &&
+    minimum[0]?.effect === (option.desc || option.description), label);
 }
 
 console.log('\n结果: ' + pass + ' passed, ' + fail + ' failed');

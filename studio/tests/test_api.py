@@ -623,17 +623,37 @@ class StudioApiTest(unittest.TestCase):
     def test_x3pron_card_selects_stock_revision(self):
         device = studio_server._load_device("x3pron").DEVICE
         early, current = device["sha256"], device["alternate_sha256"]
-        for digest, selected, enabled in ((early, early, True), (current, current, False), (None, current, False)):
+        for digest, selected in ((early, early), (current, current), (None, current)):
             with self.subTest(digest=digest), patch.object(studio_server, "_device_ids", return_value=["x3pron"]), \
                     patch.object(studio_server, "_cached_file_sha256", return_value=(bool(digest), 0, digest)):
                 row, = studio_server._device_rows()
                 opt = next(o for o in row["options"] if o["id"] == "native_ttl")
                 self.assertEqual(row["original_sha256"], selected)
-                self.assertIs(opt["default"], enabled)
+                self.assertIs(opt["default"], True)
                 self.assertEqual(row["firmware"]["matches"], bool(digest))
-                self.assertEqual("请勿开启" in opt["desc"], not enabled)
+                self.assertIn("两版热靴", opt["desc"])
+                self.assertNotIn("仅早期", opt["label"])
                 feature = next(f for f in row["feature_summary"]["added_features"] if f["name"] == "TTL 发射")
                 self.assertEqual(feature["effect"], opt["desc"])
+
+    def test_it32r_card_distinguishes_factory_and_manual_test5(self):
+        device = studio_server._load_device("it32r").DEVICE
+        official = device["alternate_sha256"]
+        for digest in (None, "0" * 64, official, device["sha256"]):
+            with self.subTest(digest=digest), patch.object(studio_server, "_device_ids", return_value=["it32r"]), \
+                    patch.object(studio_server, "_cached_file_sha256", return_value=(bool(digest), 921641, digest)):
+                row, = studio_server._device_rows()
+                self.assertEqual(row["firmware"]["official_sha256"], official)
+                manual = digest == device["sha256"]
+                self.assertEqual(row["original_sha256"], digest if manual else official)
+                self.assertEqual(row["firmware"]["matches"], manual or digest == official)
+                self.assertEqual(row["firmware"]["different_revision"], manual)
+                self.assertEqual(row["contributor"], "T.hiery" if manual else "")
+                self.assertEqual("原厂" in row["usage"]["off_state"], not manual)
+                features = json.dumps(row["feature_summary"]["added_features"], ensure_ascii=False)
+                self.assertIn("磁吸 X5 同步", features)
+                self.assertNotRegex(features, "1/8192|1.3/1")
+                self.assertEqual("16 组" in features, manual)
 
     def test_ttl_legacy_content_display_is_non_mutating(self):
         device = {

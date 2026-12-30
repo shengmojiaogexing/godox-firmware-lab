@@ -61,6 +61,8 @@ jobs:
         run: |
           python keypatch/verify_x3_usb_trigger.py
           python keypatch/verify_hss.py -v
+          python keypatch/verify_x3pron.py -v
+          python keypatch/verify_it32r.py -v
           python keypatch/verify_v860ii_ttl.py -v
           python keypatch/verify_direct_ev.py -v
           python keypatch/verify_touch_power.py -v

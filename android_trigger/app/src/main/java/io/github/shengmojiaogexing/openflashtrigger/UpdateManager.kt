@@ -11,7 +11,6 @@ import android.text.InputType
 import android.widget.Toast
 import android.widget.EditText
 import androidx.core.content.FileProvider
-import com.chaquo.python.Python
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -30,7 +29,7 @@ object UpdateManager {
         if (activity.isFinishing || activity.isDestroyed) return
         Thread {
             try {
-                val py = Python.getInstance().getModule("mobile_studio_api")
+                val py = OpenFlashApplication.python(activity).getModule("mobile_studio_api")
                 val access = JSONObject(py.callAttr("access_status_json", activity.filesDir.absolutePath).toString())
                 activity.runOnUiThread {
                     if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
@@ -57,11 +56,11 @@ object UpdateManager {
         Thread {
             try {
                 val core = try {
-                    activity.packageManager.getPackageInfo(activity.packageName, 0).versionName ?: "4.4.1"
+                    activity.packageManager.getPackageInfo(activity.packageName, 0).versionName ?: "4.4.2"
                 } catch (_: Throwable) {
-                    "4.4.1"
+                    "4.4.2"
                 }
-                val py = Python.getInstance().getModule("mobile_studio_api")
+                val py = OpenFlashApplication.python(activity).getModule("mobile_studio_api")
                 val json = py.callAttr("update_check_json", activity.filesDir.absolutePath, core).toString()
                 val data = JSONObject(json)
                 activity.runOnUiThread { handleResult(activity, data) }
@@ -108,7 +107,7 @@ object UpdateManager {
             input.isEnabled = false
             Thread {
                 val result = runCatching {
-                    val py = Python.getInstance().getModule("mobile_studio_api")
+                    val py = OpenFlashApplication.python(activity).getModule("mobile_studio_api")
                     JSONObject(py.callAttr("access_verify_json", activity.filesDir.absolutePath, code).toString())
                 }.getOrNull()
                 activity.runOnUiThread {
@@ -140,7 +139,7 @@ object UpdateManager {
             }
             val coreUpd = d.optJSONObject("core_update")
             if (coreUpd != null && coreUpd.length() > 0) {
-                showAnnouncements(activity, anns, onDone = { promptCore(activity, coreUpd, d.optString("core_version", "4.4.1")) })
+                showAnnouncements(activity, anns, onDone = { promptCore(activity, coreUpd, d.optString("core_version", "4.4.2")) })
             } else {
                 showAnnouncements(activity, anns)
             }
@@ -189,7 +188,7 @@ object UpdateManager {
         Toast.makeText(activity, "正在下载新版本...", Toast.LENGTH_SHORT).show()
         Thread {
             try {
-                val py = Python.getInstance().getModule("mobile_studio_api")
+                val py = OpenFlashApplication.python(activity).getModule("mobile_studio_api")
                 val json = py.callAttr("update_download_core_json", activity.filesDir.absolutePath, coreVersion).toString()
                 val d = JSONObject(json)
                 if (!d.optBoolean("ok", false)) throw RuntimeException(d.optString("error", "下载失败"))

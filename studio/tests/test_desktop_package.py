@@ -4,6 +4,8 @@ Set OPENFLASH_TEST_EXE to the newly built exe. Requires playwright and psutil.
 OPENFLASH_TEST_INSTALLED=1 reproduces the installed.flag / LocalAppData layout.
 OPENFLASH_TEST_OLD_CONTENT can point to a signed older content cache for the upgrade check.
 OPENFLASH_TEST_REFERENCE can point to independent output from keypatch/selftest.py --strict --out.
+OPENFLASH_TEST_LIVE_GODOX=1 and OPENFLASH_TEST_OFFICIAL_REVISIONS=<earlier stock tree>
+also test the live manufacturer downloads and manual revision switches.
 Uses a temporary database, random admin password, test stock and no USB hardware.
 """
 from __future__ import annotations
@@ -317,6 +319,68 @@ class DesktopPackage(unittest.TestCase):
         self.assertFalse(self.errors, self.errors)
 
     @unittest.skipUnless(os.environ.get("OPENFLASH_FULL_MATRIX") == "1", "opt-in full stock pass")
+    @unittest.skipUnless(os.environ.get("OPENFLASH_TEST_LIVE_GODOX") == "1"
+                         and os.environ.get("OPENFLASH_TEST_OFFICIAL_REVISIONS"),
+                         "opt-in manufacturer download and local revisions")
+    def test_official_refresh_preserves_manual_revisions(self):
+        from openflash_server.test_access_http import request, session
+        from playwright.sync_api import expect
+        from studio import server
+
+        earlier = Path(os.environ["OPENFLASH_TEST_OFFICIAL_REVISIONS"])
+        admin, page = session(), self.page
+        request(admin, self.center, "admin/login", {"username": "lab", "password": self.password})
+        fresh = request(admin, self.center, "admin/access/open", {})
+        response = self.ctx.request.post(self.base + "/api/access/verify", data={"code": fresh["code"]})
+        self.assertTrue(response.json()["authorized"])
+        page.goto(self.base + "/?view=studio&desktop=1")
+        expect(page.locator("#runtime-access-btn")).to_have_text("已授权")
+        sources = json.loads((ROOT / "studio/official_sources.json").read_bytes())
+        models = ("it32r", "x3pron")
+        sync = page.locator("#btn-auto-fetch-fw")
+        expect(sync).to_contain_text(f"重新下载官网固件 ({len(sources)})")
+        for model in models:
+            card = page.locator(f'.device-card[data-device-id="{model}"]')
+            rel = server._load_device(model).DEVICE["image"]
+            original = ROOT / rel
+            self.assertEqual(hashlib.sha256(original.read_bytes()).hexdigest(), sources[model]["sha256"])
+            card.locator(".device-upload").click()
+            with page.expect_response(f"**/api/firmware/upload?device={model}") as uploaded:
+                page.locator("#upload-file").set_input_files(earlier / rel)
+            item = uploaded.value.json()
+            self.assertTrue(item["ok"])
+            self.assertEqual((self.root / item["backup"]).read_bytes(), original.read_bytes())
+            expect(card.locator(".device-fetch-one")).to_have_text("切换到官网版")
+        expected = sources.keys() - set(models)
+        expect(sync).to_contain_text(f"重新下载官网固件 ({len(expected)})")
+        with page.expect_response("**/api/firmware/fetch", timeout=900000) as batch:
+            sync.click()
+        req = batch.value.request.post_data_json
+        self.assertTrue(req["force"])
+        self.assertEqual(set(req["devices"]), expected)
+        body = batch.value.json()
+        self.assertEqual([k for k, v in body["results"].items() if not v["ok"]], [])
+        self.assertEqual(body["downloaded"], len(expected))
+        for model in expected:
+            part = body["results"][model]
+            disk = self.root / part["path"]
+            self.assertEqual(hashlib.sha256(disk.read_bytes()).hexdigest(), sources[model]["sha256"])
+        expect(sync).to_be_enabled()
+        for model in models:
+            rel = server._load_device(model).DEVICE["image"]
+            card = page.locator(f'.device-card[data-device-id="{model}"]')
+            self.assertEqual((self.root / rel).read_bytes(), (earlier / rel).read_bytes())
+            with page.expect_response("**/api/firmware/fetch", timeout=180000) as fetched:
+                card.locator(".device-fetch-one").click()
+            self.assertEqual(fetched.value.request.post_data_json, {"devices": [model], "force": True})
+            item = fetched.value.json()["results"][model]
+            self.assertEqual(item["status"], "downloaded")
+            self.assertEqual((self.root / item["backup"]).read_bytes(), (earlier / rel).read_bytes())
+            self.assertEqual((self.root / rel).read_bytes(), (ROOT / rel).read_bytes())
+            expect(card.locator(".device-fetch-one")).to_have_text("重新下载")
+        expect(sync).to_contain_text(f"重新下载官网固件 ({len(sources)})")
+        self.assertFalse(self.errors, self.errors)
+
     def test_select_all_ready_and_download_single_archive(self):
         """Exercise the actual select-all, option merge and ZIP link in one operation."""
         from openflash_server.test_access_http import request, session

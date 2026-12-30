@@ -163,13 +163,18 @@ def g1_context(spec, pool, patches, ar_on, extended, overdrive, dispatch):
         a.emit(v._avr_mov(19, 20) + v._avr_andi(19, 0xF0) + v._avr_sts(state, 19) + v._avr_ret())
         return a.link()
 
-    def display(pc):
+    def display_id(pc):
         a = v._AvrAsm(pc)
-        a.emit(v._avr_lds(24, state) + v._avr_cpi(24, 0x51))
-        a.breq("om")
-        a.emit(v._avr_lds(24, s.profile) + v._avr_ret())
-        a.label("om")
-        a.emit(v._avr_ldi(24, 4) + v._avr_ret())
+        a.emit(v._avr_cpi(24, 0x51))
+        a.breq("brand")
+        a.emit(v._avr_cpi(24, 0x31))
+        a.brne("stock")
+        a.label("brand")
+        # SWAP r24 then remove the E5 marker and convert sender to LCD ID.
+        # 0x51 -> 0x15 -> 4 (O), 0x31 -> 0x13 -> 2 (N).
+        a.emit(b"\x82\x95" + v._avr_subi(24, 0x11) + v._avr_ret())
+        a.label("stock")
+        a.emit(v._avr_jmp(read_profile))
         return a.link()
 
     # The native profile 1 pulse normally comes from the background loop.
@@ -261,13 +266,17 @@ def g1_context(spec, pool, patches, ar_on, extended, overdrive, dispatch):
     refresh_entry = place(refresh, "TTL pulse refresh")
     command_entry, stock_entry = selector()
     normal_entry = place(normal_gate, "TTL normal dispatch")
-    display_entry = place(display, "TTL source display")
+    # The fully equipped C board only has 6, 18 and 8 contiguous bytes
+    # for the display, spread over three regions. Tail jumps keep one return.
+    read_profile = place(lambda _: v._avr_lds(24, s.profile) + v._avr_ret(), "TTL stock display")
+    choose_id = place(display_id, "TTL source display")
+    display_entry = place(lambda _: v._avr_lds(24, state) + v._avr_jmp(choose_id), "TTL source read")
     patches.extend(blocks)
     patches.append((s.fire, v._avr_call(s.select), v._avr_jmp(normal_entry),
                     "普通 TTL 试闪保留原厂试闪值，精细主闪按本次测光刷新"))
     for pc in ((0x2B60, 0x2CCE) if model == "v860iin" else (0x2E80, 0x2FFE)):
         patches.append((pc, v._avr_lds(24, s.profile), v._avr_call(display_entry),
-                        "X3 Pro-O 精细 TTL 按来源显示，不改变快门接收配置"))
+                        "X3 Pro-O/N 精细 TTL 按来源显示，不改变快门接收配置"))
     patches.extend(_g1_scales(model, state))
     return frame_entry
 
@@ -358,7 +367,6 @@ def g3_scales(raw):
     a.emit(m.t_cmp_imm(0, 112))
     a.branch("bhs", "top")
     a.emit(m.t_movs_imm(0, 112))
-    a.branch("b", "scale")
     a.label("top")
     a.emit(m.t_cmp_imm(0, 192))
     a.branch("bls", "scale")
@@ -369,18 +377,21 @@ def g3_scales(raw):
     a.ldr_pc(1, 0x08003CF4)
     a.emit(m.t_bx_lr())
 
-    # Keep C0=1 for the full D5 19 trigger. The LCD can still identify O.
+    # Keep C0=1 for the full D5 19 trigger. Only an addressed E5 allows the
+    # LCD to use the O/N sender. Reuse the stock pointer in this page to
+    # read profile 0x200004A0 in the original 58-byte instruction budget.
+    if raw and raw[0xCDC:0xCE0] != struct.pack("<I", 0x20000482):
+        raise ValueError("Unexpected V860II G3 display base")
     show = a.here()
     a.ldr_pc(0, tag)
     a.emit(m.t_ldrb_imm(0, 0) + m.t_cmp_imm(0, 0x51))
-    a.branch("beq", "om")
-    a.ldr_pc(0, "profile")
-    a.emit(m.t_ldrb_imm(0, 0) + m.t_bx_lr())
-    a.label("om")
-    a.emit(m.t_movs_imm(0, 4) + m.t_bx_lr())
-    a.align4()
-    a.label("profile")
-    a.word(0x200004A0)
+    a.branch("beq", "brand")
+    a.emit(m.t_cmp_imm(0, 0x31))
+    a.branch("beq", "brand")
+    a.ldr_pc(0, 0x08003CDC)
+    a.emit(m.t_ldrb_imm(0, 0, 30) + m.t_bx_lr())
+    a.label("brand")
+    a.emit(m.t_lsrs_imm(0, 0, 4) + m.t_subs_imm8(0, 1) + m.t_bx_lr())
     high_code = a.finish()
 
     a = m.Asm(normal)

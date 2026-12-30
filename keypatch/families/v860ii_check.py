@@ -95,14 +95,27 @@ class AVR:
         self.mem[p.mode] = mode
         self.mem[p.flag] = sync
         self.mem[self.ready] = ready
-        self.mem[p.buffer:p.buffer + 4] = bytes([0xD5, cmd, 0, 0])
+        if cmd is None:
+            # A pre-armed native shutter fires on the RF edge, before the
+            # second byte is read. Exercise its own branch and radio reset.
+            self.mem[p.buffer] = 0xD5
+        else:
+            self.mem[p.buffer:p.buffer + 4] = bytes([0xD5, cmd, 0, 0])
         self.cpu.i = 0
         delays = []
         self.cpu.stubs = {
             self.end: lambda _: "stop",
             self.delay: lambda e: delays.append(e._get16(24)), self.cleanup: lambda _: None,
         }
-        self.run(self.test, self.end, budget=300000 if sync == 26 else 3000)
+        if cmd is None:
+            reset = (0xDD6E, 0x109D6) if self.model == "v860iin" else (0xFA0A, 0x14BDE)
+            self.cpu.stubs.update({pc: lambda _: None for pc in reset})
+            self.cpu.stubs[self.test] = lambda _: "stop"
+            self.run(self.test - 62, self.test, budget=300000)
+            if self.mem[p.buffer]:
+                raise AssertionError("pre-armed shutter did not consume the RF edge")
+        else:
+            self.run(self.test, self.end, budget=300000 if sync == 26 else 3000)
         self.cpu.stubs.clear()
         if self.mem[p.flag] or self.cpu.i != 1:
             raise AssertionError("D5 command did not restore interrupt/arm state")
@@ -196,8 +209,10 @@ class G3:
         self.put(0x402, mode)
         self.put(0x438, sync)
         self.put(0x44C, ready)
-        self.u.mem_write(0x20000501, bytes([0xD5, cmd, 0, 0]))
+        self.u.mem_write(0x20000501, b"\xd5" if cmd is None else bytes([0xD5, cmd, 0, 0]))
         self.call(0x0800E5D0, count=500000 if sync == 26 else 10000)
+        if cmd is None and self.get(0x501):
+            raise AssertionError("pre-armed shutter did not consume the RF edge")
         if self.u.reg_read(UC_ARM_REG_PRIMASK) or self.get(0x438):
             raise AssertionError("D5 command did not restore interrupt/arm state")
         return list(self.pulses)
@@ -242,6 +257,19 @@ def verify(dev):
     ok &= len(dev.pwm) == (81 if arm else 151)
     ok &= bool(dev.pwm) and dev.pwm[0] == ((320, 33) if arm else (400, 35))
     ok &= dev.trigger() == test and not dev.pwm
+    for high in (False, True):
+        direct(dev, 116 if high else 136, high, source=0x30)
+        dev.prop(80, 0xB4, 2)
+        ok &= dev.show() == 2
+        ok &= (dev.get(0x4A0) if arm else dev.mem[dev.profile]) == 1
+        pulse = dev.trigger(25)
+        if high:
+            ok &= bool(dev.pwm) and dev.pwm[0] == ((320, 33) if arm else (400, 32))
+        else:
+            ok &= pulse == ([56] if arm else [8, 55, 1000]) and not dev.pwm
+        ok &= dev.trigger() == test and not dev.pwm
+        dev.prop(10, 0xB9, 128)
+        ok &= dev.show() == 1
     standard(dev, 128)
     ok &= dev.show() == 1
-    return ok, "V860II TTL 试闪、未就绪、连续测光主闪、HSS 定时器及协议恢复"
+    return ok, "V860II TTL 试闪、未就绪、连续测光主闪、HSS 定时器、O/N 来源及协议恢复"

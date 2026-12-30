@@ -142,6 +142,10 @@ class MobileMatrix(unittest.TestCase):
                         self.assertEqual((row["protocol"], row["version"], row["ext"]), wanted[did])
                     self.assertIn(desktop["original_sha256"],
                                   (row["stock_sha256"], row["alternate_stock_sha256"]))
+                    if row["urls"]:
+                        self.assertIn(row["official_sha256"], desktop["stock_digests"])
+                        self.assertEqual(row["official_sha256"], desktop["firmware"]["official_sha256"])
+                        self.assertEqual(bool(row["rar_sha256"]), any(u.lower().endswith(".rar") for u in row["urls"]))
                     controls = {o["id"]: o for o in desktop.get("options", [])}
                     self.assertEqual(set(controls), {opt["id"] for opt in row["options"]})
                     for opt in row["options"]:
@@ -149,8 +153,7 @@ class MobileMatrix(unittest.TestCase):
                         if ref.get("desc") or ref.get("description"):
                             self.assertTrue(opt["description"], opt["id"])
                         self.assertEqual(opt["type"], ref.get("type", "bool"))
-                        if not (row["alternate_stock_sha256"] and opt["id"] == "native_ttl"):
-                            self.assertEqual(opt["default"], ref["default"])
+                        self.assertEqual(opt["default"], ref["default"])
                     if did in expected:
                         self.assertEqual(outputs[did], expected[did])
             print("Catalog:", len(rows), "stock images:", len(ready), "verified exports:", dict(formats))

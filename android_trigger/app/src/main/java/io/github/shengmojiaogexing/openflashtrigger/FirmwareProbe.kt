@@ -309,7 +309,12 @@ object FirmwareProbe {
         var remaining = MAX_ARCHIVE
         var count = 0
         val scratch = ByteArray(16384)
-        ZipInputStream(ByteArrayInputStream(raw)).use { zis ->
+        // X2T-C Z02 uses a PK00 single-volume marker. Several older official
+        // archives use unflagged GB18030 member names. UTF-8 flags take priority.
+        val start = if (raw.size >= 8 && raw[0] == 0x50.toByte() && raw[1] == 0x4B.toByte() &&
+            raw[2] == 0x30.toByte() && raw[3] == 0x30.toByte()) 4 else 0
+        val input = ByteArrayInputStream(raw, start, raw.size - start)
+        ZipInputStream(input, charset("GB18030")).use { zis ->
             while (true) {
                 val entry = zis.nextEntry ?: break
                 require(++count <= 1024) { "压缩包内文件过多" }

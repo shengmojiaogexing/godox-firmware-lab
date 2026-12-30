@@ -379,7 +379,7 @@ def make_ar_option() -> dict:
 
 def make_device_dict(spec: X3ProSpec) -> dict:
     """构造符合 keypatch/INTERFACE.md 规范的 DEVICE 元数据字典（严格 0 Unicode Emoji）。"""
-    nttl_spec = _native_ttl.get_spec(spec.device_id)
+    nttl_spec = _native_ttl.get_spec(spec.device_id, image_size=spec.image_size)
     has_nttl = _native_ttl.is_enabled_device(spec.device_id)
     notes_extra = (
         "；完整启用双 MCU 精准线性 TTL 协议引擎（%s，主控 0x081E8000 + 内嵌热靴自动更新），"
@@ -2323,10 +2323,10 @@ def build_injection(spec: X3ProSpec, key: int, touch_ui: bool = True,
     eff_ar = bool(anti_replay and ex is not None and ex.freq_f2_tbl)
     eff_ded_ui = bool(touch_ui and ex is not None and ex.sv_ctor_tail)
     eff_pdm_preset = bool(ex is not None and ex.pdm_ctor_tail)
-    nttl_spec = _native_ttl.get_spec(spec.device_id) if native_ttl else None
+    nttl_spec = _native_ttl.get_spec(spec.device_id, image_size=spec.image_size) if native_ttl else None
     eff_nttl = bool(native_ttl and nttl_spec is not None and nttl_spec.hs_spec is not None)
     eff_nttl_ui = bool(eff_nttl and eff_ded_ui)
-    nttl_main_layout = _native_ttl.get_main_layout(spec.device_id) if eff_nttl else None
+    nttl_main_layout = _native_ttl.get_main_layout(spec.device_id, image_size=spec.image_size) if eff_nttl else None
     flag_ram = (DEDICATED_KEY_ON_RAM if eff_ded_ui else spec.key_on_flag_ram) if touch_ui else spec.pa6_key_on_flag_ram
     a = _Asm(spec.inj_base)
 
@@ -2647,7 +2647,7 @@ def build_injection(spec: X3ProSpec, key: int, touch_ui: bool = True,
     # EXTI to strobe the FIFO instead of going through TX2. That would
     # skip the second KEY transmission or strobe an empty FIFO under AR.
     if ex and ex.prearm_fn:
-        shoe = _native_ttl.get_spec(spec.device_id)
+        shoe = _native_ttl.get_spec(spec.device_id, image_size=spec.image_size)
         if shoe is None or shoe.hotshoe_prearm_fn != ex.prearm_fn:
             raise ValueError(f"{spec.device_id}: missing HSS prearm layout")
         a.label("inj_prearm_guard")
@@ -4730,7 +4730,7 @@ def _expected_diff_offsets(spec: X3ProSpec, key: int, touch_ui: bool = True,
     if led_mgr and led_prog and spec.extras is not None:
         offs |= expected_led_prog_offsets(spec.extras.ver_id, base=spec.base)
     if native_ttl and _native_ttl.is_enabled_device(spec.device_id):
-        offs |= _native_ttl.expected_native_ttl_offsets(spec.device_id, base=spec.base)
+        offs |= _native_ttl.expected_native_ttl_offsets(spec.device_id, base=spec.base, image_size=spec.image_size)
     return offs
 
 
@@ -5346,7 +5346,7 @@ def _check_tgfx_glyphs(spec: X3ProSpec, patched: bytes,
     ex = spec.extras
     eff_ded_ui = bool(touch_ui and ex is not None and ex.sv_ctor_tail)
     eff_ar = bool(anti_replay and ex is not None and ex.freq_f2_tbl)
-    nttl_spec = _native_ttl.get_spec(spec.device_id) if native_ttl else None
+    nttl_spec = _native_ttl.get_spec(spec.device_id, image_size=spec.image_size) if native_ttl else None
     eff_nttl_ui = bool(native_ttl and eff_ded_ui and nttl_spec is not None and nttl_spec.hs_spec is not None)
 
     font_checks: list[tuple[int, str, str]] = []
@@ -6017,7 +6017,7 @@ def _check_anti_replay_tx(spec: X3ProSpec, patched: bytes, key: int,
     ex = spec.extras
     assert ex is not None and ex.freq_f2_tbl
     flag_ram = _effective_flag_ram(spec, touch_ui)
-    prearm = _native_ttl.get_spec(spec.device_id).prearm_flag_ram
+    prearm = _native_ttl.get_spec(spec.device_id, image_size=spec.image_size).prearm_flag_ram
     out: list[tuple[bool, str]] = []
 
     def _run_ar_case(entry: int, ch_idx: int, ident: int, payload4: bytes,
@@ -7423,6 +7423,8 @@ def verify(spec: X3ProSpec, patched: bytes, key: int,
                     native_ttl=eff_nttl)
     results.append((common.sha256_hex(orig) == spec.sha256,
                     "还原原版镜像 sha256 精确匹配（补丁区域外 0 改动）"))
+    if not all(ok for ok, _ in results):
+        return results
     diffs = {i for i in range(len(patched)) if patched[i] != orig[i]}
     expected = _expected_diff_offsets(spec, key, touch_ui=touch_ui,
                                       led_mgr=led_mgr, led_prog=eff_led_prog,
@@ -7432,6 +7434,20 @@ def verify(spec: X3ProSpec, patched: bytes, key: int,
     results.append((diffs == expected,
                     "与原版差异 %d 字节（应为 %d，全部落在补丁点/注入区）"
                     % (len(diffs), len(expected))))
+    if diffs != expected:
+        return results
+
+    # Matching offsets alone cannot detect a changed instruction at an already
+    # patched address. Check the actual overlay bytes before starting either MCU.
+    rebuilt, _ = apply(spec, orig, key, options={
+        "touch_ui": touch_ui, "led_mgr": led_mgr, "led_prog": eff_led_prog,
+        "anti_replay": anti_replay, "tx_id": str(tx_id), "min_power": min_power,
+        "overdrive_level": overdrive_level, "native_ttl": eff_nttl,
+    })
+    if rebuilt != patched:
+        bad = next(i for i, (a, b) in enumerate(zip(rebuilt, patched)) if a != b)
+        return results + [(False, "重建固件内容与待校验文件不符，首处偏移 0x%X" % bad)]
+    results.append((True, "主控、灯光编程和热靴全部字节与重建镜像一致"))
 
     try:
         import unicorn  # noqa: F401
@@ -7463,7 +7479,7 @@ def verify(spec: X3ProSpec, patched: bytes, key: int,
         if ex.pdm_ctor_tail:
             results += _check_pulldown_preset(spec, patched)
     if eff_led_prog and ex is not None:
-        nttl_offs = _native_ttl.expected_native_ttl_offsets(spec.device_id, base=spec.base) if eff_nttl else None
+        nttl_offs = _native_ttl.expected_native_ttl_offsets(spec.device_id, base=spec.base, image_size=spec.image_size) if eff_nttl else None
         results += check_led_prog_joint_common(
             patched, orig, spec.base, key, ex.ver_id,
             spec.settings, spec.busy_flag, spec.tx_buf,

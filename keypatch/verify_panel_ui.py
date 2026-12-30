@@ -249,7 +249,11 @@ class NativeMenus(unittest.TestCase):
 
     def test_it32r_selector(self):
         d = "it32r"
-        image = _image(d)
+        module = load(d)
+        stock = _original(d)
+        image = module.apply(stock, 0x5261)[0]
+        # Test5 wraps the factory settings screen with additional controls.
+        settings_screen = 0x5CF90 if module.is_official(stock) else 0xA5982
         for lang in (0, 1):
             with self.subTest(language=lang):
                 b = _Panel(d, image)
@@ -268,7 +272,7 @@ class NativeMenus(unittest.TestCase):
                 b.set(R + 0xB30, 0)
                 b.set(settings + order.index(0xD8), lang)
                 b.call(0x57430, end=0x57482)
-                b.call(0xA5982)
+                b.call(settings_screen)
                 b.call(0x42FE4, b.word(ui + 0x50))
                 b.call(0x4FFE4, b.word(ui + 0x50))
                 driver = b.word(b.word(display + 0x1C))

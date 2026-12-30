@@ -1,7 +1,7 @@
 ; OpenFlash Studio — Inno Setup 安装脚本（按用户安装，无需管理员权限）
 ; 构建：ISCC.exe installer\OpenFlashStudio.iss
 #define MyAppName "OpenFlash Studio"
-#define MyAppVersion "9.1.2-r12"
+#define MyAppVersion "9.1.2-r13"
 #define MyAppPublisher "ZERO STUDIO"
 #define MyAppExeName "OpenFlashStudio.exe"
 #define MyAppId "{{B7D6E4A2-2E8C-4C1B-9A4F-3E1D5C7B9A10}"
@@ -30,8 +30,8 @@ RestartApplications=no
 UsePreviousAppDir=yes
 UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName={#MyAppName}
-VersionInfoVersion=9.1.2.12
-VersionInfoProductVersion=9.1.2.12
+VersionInfoVersion=9.1.2.13
+VersionInfoProductVersion=9.1.2.13
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription={#MyAppName} Installer
 
@@ -47,6 +47,7 @@ Source: "installed.flag"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; DestName: "README.md"; Flags: ignoreversion
 Source: "..\QUICKSTART.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\docs\OpenFlash-功能验收-20261231.md"; DestDir: "{app}\docs"; Flags: ignoreversion
+Source: "..\docs\OpenFlash-官方复核-20261231.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 Source: "..\docs\设备清单.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 Source: "..\docs\SHOOT.md"; DestDir: "{app}\docs"; Flags: ignoreversion
 Source: "..\docs\UPDATE_CENTER.md"; DestDir: "{app}\docs"; Flags: ignoreversion

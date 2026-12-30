@@ -34,6 +34,7 @@ from unicorn.arm_const import (  # noqa: E402
 
 import container  # noqa: E402
 import x3pro_led_prog as lp  # noqa: E402
+from families.x3pro_revision import image_spec  # noqa: E402
 
 OUT_DIR = os.path.join(_HERE, "out", "led_prog")
 REPORT_LOG = os.path.join(_ROOT, "work", "ble_roundtable", "impl_firmware", "verify_full_log.txt")
@@ -673,7 +674,9 @@ def verify_keypatch_overlay(V: Verifier, key: int = 0xD798) -> None:
     for kp_id, lp_id in overlay_pairs:
         mod = kp_devs.load(kp_id)
         spec = lp.SPECS[lp_id]
-        orig = open(lp.find_official_firmware(spec), "rb").read()
+        with open(lp.find_official_firmware(spec), "rb") as src:
+            orig = src.read()
+        spec = lp.image_spec(lp_id, orig)
 
         # 1) 单独打 keypatch（显式关闭内置 led_prog，以测试与独立 x3pro_led_prog.apply_led_prog 叠加 0 冲突）
         kp_opts = {"led_prog": False}
@@ -696,11 +699,11 @@ def verify_keypatch_overlay(V: Verifier, key: int = 0xD798) -> None:
                 f"{lp_id} + {kp_id}: 二次叠加构建成功且长度不变 ({len(combo)}B)")
 
         # 5) 在四合一镜像上直接跑原仓库 keypatch 模块 verify()!
-        kp_res = mod.verify(combo, key, options=kp_opts)
-        non_sha_fails = [desc for ok, desc in kp_res if (not ok) and ("sha256" not in desc)]
+        kp_res = mod.verify(combo, key, options={"led_prog": True})
+        failed = [desc for ok, desc in kp_res if not ok]
         from families import x3pro_family  # noqa: E402
-        unpatched_kp = x3pro_family._unpatch(mod.SPEC, combo, key, kp_opts)
-        V.check(len(non_sha_fails) == 0 and unpatched_kp == lp_bin,
+        unpatched_kp = x3pro_family._unpatch(image_spec(mod, orig), combo, key, led_prog=False)
+        V.check(not failed and unpatched_kp == lp_bin,
                 f"{lp_id} + {kp_id}: 四合一镜像通过 {kp_id}.verify 全部功能/Unicorn ({len(kp_res)}项) 且正交还原==led_prog PASS")
 
         # 6) 全 5 版四合一成品打包与 Unicorn 联合穿透仿真：
@@ -789,7 +792,10 @@ def main() -> int:
     # 1. 批量构建并验证全部 5 个官方版本
     for vid, spec in lp.SPECS.items():
         fw_path = lp.find_official_firmware(spec)
-        orig = open(fw_path, "rb").read()
+        with open(fw_path, "rb") as src:
+            orig = src.read()
+        spec = lp.image_spec(vid, orig)
+        V.check(hashlib.sha256(orig).hexdigest() == spec.orig_sha256, f"{vid}: 原厂输入完整匹配")
         patched, meta = lp.apply_led_prog(orig, vid)
 
         out_bin = os.path.join(OUT_DIR, f"{spec.out_stem}.bin")

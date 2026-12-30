@@ -213,8 +213,9 @@ def _ttl_menu_help(device_id: str, opt_ids: set[str], info: dict) -> tuple[str, 
         tx = "生成时同时开启「TTL 发射」和「主控 Gr 滑动选组」后，可在设置中切换。"
         return (tx + _TTL_MIXED if "native_ttl" in opt_ids else ""), rx
     if device_id.startswith("x3") and opt_ids & {"canon_ttl", "native_ttl"}:
-        if device_id == "x3pron" and info.get("alternate_sha256") and info["alternate_sha256"] == info.get("sha256"):
-            return ("新版 V1.14 保留原厂热靴，请勿开启此项。仅早期 V1.14 支持通过触摸屏入口切换。" + _TTL_MIXED), ""
+        if device_id == "x3pron":
+            return ("V1.14 两版热靴会按原厂文件自动适配。开启「TTL 发射」和触摸屏入口后，可在设置中切换协议。"
+                    "关闭「TTL 发射」会保留原厂热靴程序。" + _TTL_MIXED), ""
         requirement = "和触摸屏入口" if device_id.startswith("x3pro") else ""
         return f"生成时开启「TTL 发射」{requirement}后，可在设置中切换发射协议，关机后保留选择。" + _TTL_MIXED, ""
     return "", ""
@@ -270,6 +271,14 @@ def _build_feature_summary(device_id: str, kind: str, info: dict) -> dict:
         }
     ]
 
+    if device_id == "it32r":
+        # Usage may describe how to import a *different* V1.02. Do not infer
+        # the installed features from those instructions.
+        features.append({"name": "磁吸 X5 同步", "effect": "7 份热靴程序随灯身同步引闪 KEY 设置。"})
+        if info.get("sha256") != info.get("alternate_sha256"):
+            features.append({"name": "Test5 扩展", "effect": "支持 1/1024、16 组和精细 TTL。"})
+        text = low = ""
+
     # AD100 Pro II 的 AR 是预留标签。直接列出机型选项，避免从说明中误推抗重放和功率范围。
     menu14 = device_id == "ad100proii" and "key_menu14" in opt_ids
     if menu14:
@@ -287,23 +296,17 @@ def _build_feature_summary(device_id: str, kind: str, info: dict) -> dict:
                 "effect": "12B SPECK-64/128 滚动码 + 32-bit MAC + CC2500 硬件白化 + 密钥频偏(>403.2us 物理阻断 ESP32-S3 重放)，支持 W=4096 滑动窗与 KeeLoq 重同步。",
             })
 
-    if not menu14 and ("unlock_1024" in opt_ids or "min_power_level" in opt_ids or
-                       "1/8192" in text or "1/1024" in text or "1/512" in text):
-        features.append({
-            "name": "超低功率解锁 (至 1/8192)",
-            "effect": (
-                "解锁 1/1024 及自定义 1/2048..1/8192 超微弱功率档位，避免高感/大光圈过曝；"
-                "原版下限随机型不同（X3 系 / X3 Pro 为 1/512，X2T / XProII 为 1/256，"
-                "部分灯体为 1/1024），补丁只允许在各自原版下限之下继续下探，不改动原版档语义。"
-            ),
-        })
-
-    if not menu14 and ("overdrive_11" in opt_ids or "overdrive_level" in opt_ids or
-                       "1.3/1" in text or "1.1/1" in text):
-        features.append({
-            "name": "1.1/1..1.3/1 安全超频满放 (途径 A)",
-            "effect": "不改动高压电容目标电压（零过压风险），仅安全延长 IGBT 放动脉宽，在 1/1 之上多出 1.1/1..1.3/1 强力输出且绝不跳过 1/1。",
-        })
+    # Use the device's actual supported options. Some notes refer to other
+    # firmware revisions, and not every minimum-power control reaches 1/8192.
+    if not menu14:
+        power_ids = {"min_power", "min_power_level", "unlock_512", "unlock_1024",
+                     "unlock_8192", "overdrive_11", "overdrive_level"}
+        for opt in opts:
+            if isinstance(opt, dict) and opt.get("id") in power_ids:
+                features.append({
+                    "name": opt.get("label") or opt["id"],
+                    "effect": opt.get("desc") or opt.get("description") or "按所选档位生成。",
+                })
 
     if "预设" in text or "preset" in low:
         features.append({
@@ -377,7 +380,7 @@ def _build_feature_summary(device_id: str, kind: str, info: dict) -> dict:
     if "ui_redesign" in opt_ids or "touch_ui" in opt_ids:
         features.append({
             "name": "界面与字库优化 (V9.1.2)",
-            "effect": "新增独立 KEY/AR 状态徽标与防溢屏动态字号（1/1024..1/8192、1.1/1..1.3/1 完整显示零豆腐块），固件版本统一升级为 V9.1.2。",
+            "effect": "根据机型调整徽标和功率档位的显示。支持的档位见本机型的功率选项。",
         })
 
     side_effect = str(usage.get("side_effect") or "").strip()
@@ -413,7 +416,11 @@ def _device_rows() -> list[dict]:
         image = info.get("image", "")
         abs_path = _resolve(image)
         present, size, actual = _cached_file_sha256(abs_path)
-        info = _stock_profile(info, actual or info.get("alternate_sha256"))
+        src_entry = sources.get(device_id) or {}
+        # An unknown or partial file must not advertise the local-only Test5
+        # features. Preview the registered download until the local file matches.
+        active = actual if actual and actual in (info.get("sha256"), info.get("alternate_sha256")) else None
+        info = _stock_profile(info, active or src_entry.get("sha256") or info.get("alternate_sha256"))
         info = _studio_ttl_info(device_id, info)
         # r8 内容包优先于内置模块；只修正旧菜单说明，不改已验签的选项和生成规则。
         if device_id == "ad100proii":
@@ -424,10 +431,10 @@ def _device_rows() -> list[dict]:
                             notes=info.get("notes", "").replace("刷入后只有打过同样密钥的引闪器能引闪本灯。", hint))
         expected = info.get("sha256")
         matches = bool(present and expected and actual == expected)
-        src_entry = sources.get(device_id) or {}
         src_urls = [u for u in (src_entry.get("urls") or []) if isinstance(u, str) and u.strip()]
         src_page = src_entry.get("page_url") or ""
         fetchable = bool(expected and len(str(expected)) == 64 and abs_path and (src_urls or src_page))
+        official_sha = src_entry.get("sha256")
         official_url = src_urls[0] if src_urls else None
         base = info.get("base")
         container_builtin = bool(info.get("container_builtin"))
@@ -453,6 +460,8 @@ def _device_rows() -> list[dict]:
                 "sha256": actual,
                 "matches": matches,
                 "fetchable": fetchable,
+                "official_sha256": official_sha,
+                "different_revision": bool(matches and fetchable and official_sha and actual != official_sha),
                 "official_url": official_url,
             },
             # 原版文件即 G3 V2.0 容器（如 X2T-C）：输出已内嵌容器，不再二次打包
@@ -1062,13 +1071,14 @@ def api_upload(device_id: str, body: bytes, filename: str = "", *, keep_existing
     dst = _resolve(info.get("image", ""))
     if not dst:
         raise ApiError("设备模块未声明 image 路径")
+    backup = None
     try:
         with fw_fetcher._get_device_lock(device_id):
             if keep_existing and os.path.exists(dst):
                 if _sha256(common.read_file(dst)) != actual:
                     raise ApiError("该机型已有另一份缓存，已保留原文件。", status=409)
             else:
-                fw_fetcher.atomic_write_firmware(dst, body, expected or actual)
+                backup = fw_fetcher.install_firmware(dst, body, expected or actual, info)
     except OSError as exc:
         raise ApiError("写入固件失败: %s" % exc, status=500)
     return {
@@ -1079,6 +1089,7 @@ def api_upload(device_id: str, body: bytes, filename: str = "", *, keep_existing
         "sha256": actual,
         "matches": True,
         "filename": filename or os.path.basename(dst),
+        "backup": backup,
     }
 
 
@@ -2216,7 +2227,7 @@ class Handler(BaseHTTPRequestHandler):
                 REPO, "android_trigger", "out", "GodoxX3FloatingTrigger-debug.apk"
             )
             gradle_path = os.path.join(REPO, "android_trigger", "app", "build.gradle.kts")
-            app_version = getattr(ofs_updater, "CORE_VERSION_ANDROID", "4.4.1")
+            app_version = getattr(ofs_updater, "CORE_VERSION_ANDROID", "4.4.2")
             if os.path.isfile(gradle_path):
                 try:
                     with open(gradle_path, "r", encoding="utf-8") as _gfh:

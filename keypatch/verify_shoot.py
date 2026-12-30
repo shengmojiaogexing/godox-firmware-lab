@@ -567,10 +567,24 @@ class TouchMenus(unittest.TestCase):
     def test_it32(self):
         for d in ("it32", "it32r"):
             with self.subTest(model=d):
-                image = load(d).apply(h._original(d), 0x5261)[0]
+                original = h._original(d)
+                image = load(d).apply(original, 0x5261)[0]
+                factory = d == "it32r" and load(d).is_official(original)
                 for mount in (1, 2, 3, 4, 5, 7):
                     with self.subTest(mount=mount):
                         a = _Touch(d, image, mount)
+                        if factory:
+                            # Factory V1.02 lacks the Test5 toggle and does a direct
+                            # copy on B6. Unused CCM must not enable group shooting.
+                            base = load(d).DEVICE["base"]
+                            self.assertEqual(image[a.click-base:a.click-base+4], b"\xff" * 4)
+                            self.assertEqual(image[a.b6-base:a.b6-base+10], original[a.b6-base:a.b6-base+10])
+                            for value, flag in ((3, 0), (7, 0xA5), (2, 0)):
+                                h._put(a.u, R + 0x1465, value)
+                                h._put(a.u, 0x1000FF84, flag)
+                                self.assertEqual(a.run(a.b6, stop=a.b6 + 10), [])
+                                self.assertEqual(h._byte(a.u, R + 0xA14), value)
+                            continue
                         for active in (True, False):
                             a.run(a.click, a.event)
                             self.assertEqual(

@@ -23,6 +23,10 @@ if _KEYPATCH_DIR not in sys.path:
 
 import common
 from families import x3pro_family, x3pros_group  # noqa: E402
+from families.x3pro_revision import (
+    N_V114_REISSUE_SHA as CURRENT_SHA, N_V114_REISSUE_SIZE as CURRENT_SIZE,
+    N_V114_SHOE_START as SHOE_START,
+)
 
 SPEC = x3pro_family.X3ProSpec(
     device_id="x3pron",
@@ -252,40 +256,19 @@ SPEC = x3pro_family.X3ProSpec(
 
 # V1.14 was republished without changing the version number. The main MCU
 # is identical to offset 0x1D4000, but the embedded shoe image is different.
-CURRENT_SHA = "33b4c23add2be953e98f543a408ea182daea10bbc25ba57acd4964c6f66d0e56"
-CURRENT_SIZE = 1938720
-SHOE_START = 0x1D4000
-CURRENT_WORK_SHA = "8b68909543b61bf925a172a6996df26973c4b544509c491c5ff58200cd91f380"
-CURRENT_SPEC = replace(SPEC, sha256=CURRENT_WORK_SHA)
+CURRENT_SPEC = replace(SPEC, sha256=CURRENT_SHA, image_size=CURRENT_SIZE)
 DEVICE = dict(x3pros_group.device_dict(SPEC), alternate_sha256=CURRENT_SHA)
-DEVICE["options"] = [
-    dict(opt, label=opt["label"] + "（仅早期 V1.14）") if opt["id"] == "native_ttl" else opt
-    for opt in DEVICE["options"]
-]
-
-
-def _current_options(options):
-    if (options or {}).get("native_ttl"):
-        raise ValueError("X3 Pro N 新版 V1.14 的热靴程序已变更，请关闭双 MCU 原版 TTL 增强")
-    return dict(options or {}, native_ttl=False)
 
 
 def apply(data: bytes, key: int, options: dict | None = None) -> tuple[bytes, list[dict]]:
-    if len(data) != CURRENT_SIZE:
-        return x3pros_group.apply_device(SPEC, DEVICE, data, key, options)
-    if common.sha256_hex(data) != CURRENT_SHA:
-        raise ValueError("X3 Pro N V1.14 原版 SHA-256 不匹配")
-    working = data.ljust(SPEC.image_size, b"\xff")
-    patched, log = x3pros_group.apply_device(CURRENT_SPEC, DEVICE, working, key, _current_options(options))
-    if patched[SHOE_START:] != working[SHOE_START:]:
-        raise ValueError("X3 Pro N 原厂热靴或临时填充区发生变化")
-    return patched[:CURRENT_SIZE], log
+    spec = CURRENT_SPEC if len(data) == CURRENT_SIZE else SPEC
+    # apply_device checks the full digest before applying the first patch.
+    patched, log = x3pros_group.apply_device(spec, DEVICE, data, key, options)
+    if not common.normalize_options(DEVICE, options)["native_ttl"] and patched[SHOE_START:] != data[SHOE_START:]:
+        raise ValueError("关闭 TTL 增强时热靴程序必须保持原样")
+    return patched, log
 
 
 def verify(patched: bytes, key: int, options: dict | None = None) -> list[tuple[bool, str]]:
-    if len(patched) != CURRENT_SIZE:
-        return x3pros_group.verify_device(SPEC, DEVICE, patched, key, options)
-    if common.sha256_hex(patched[SHOE_START:]) != "845d39f4f5d6918063a64f7be6fda34b346cc58f36527f4eb352748128279dfd":
-        return [(False, "X3 Pro N 热靴校验失败")]
-    return x3pros_group.verify_device(CURRENT_SPEC, DEVICE, patched.ljust(SPEC.image_size, b"\xff"),
-                                       key, None if options is None else _current_options(options))
+    spec = CURRENT_SPEC if len(patched) == CURRENT_SIZE else SPEC
+    return x3pros_group.verify_device(spec, DEVICE, patched, key, options)

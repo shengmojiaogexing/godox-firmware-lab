@@ -12,8 +12,9 @@ android {
         applicationId = "io.github.shengmojiaogexing.openflashtrigger"
         minSdk = 26
         targetSdk = 34
-        versionCode = 20
-        versionName = "4.4.1"
+        versionCode = 21
+        versionName = "4.4.2"
+        testInstrumentationRunner = "io.github.shengmojiaogexing.openflashtrigger.FirmwareArchiveRunner"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -77,5 +78,10 @@ dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("com.google.android.material:material:1.12.0")
+    // Godox supplies a number of G1/G2 models only as RAR 4 or RAR 5.
+    implementation("me.zhanghai.android.libarchive:library:1.1.6") {
+        // The annotations are already included by AndroidX on this SDK.
+        exclude(group = "androidx.annotation", module = "annotation")
+    }
     testImplementation("junit:junit:4.13.2")
 }
