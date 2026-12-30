@@ -34,9 +34,7 @@ def _it30(table, *sites):
 _DRIVES = {
     "v480c": Drive(0x53136, ((0x091F8, 34), (0x0ED74, 7))),
     "v480n": Drive(0x52304, ((0x0EB60, 7), (0x12EC8, 36))),
-    "v1mids": Drive(0x529B8, ((0x0F564, 7), (0x1869C, 33))),
     "v480s": Drive(0x52EC4, ((0x0F59C, 7), (0x1892C, 33))),
-    "v1midf": Drive(0x5291E, ((0x0EAAE, 38), (0x0F6AC, 7))),
     "v480f": Drive(0x52DD6, ((0x0EA92, 38), (0x0F6E8, 7))),
     "v480o": Drive(0x5218C, ((0x0EC28, 7), (0x132C6, 37))),
     "v1midn": Drive(0x51E34, ((0x0EB24, 7), (0x12CE4, 36))),

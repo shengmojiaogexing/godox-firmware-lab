@@ -75,7 +75,7 @@ def _read_original(mod) -> bytes:
     data = common.read_file(path)
     want = mod.DEVICE.get("sha256")
     got = common.sha256_hex(data)
-    if want and got != common.stock_profile(mod.DEVICE, got)["sha256"]:
+    if want and got != want:
         raise common.PatchError("原版固件 sha256 不匹配，拒绝打补丁\n  期望 %s\n  实际 %s" % (want, got))
     return data
 
@@ -106,7 +106,7 @@ def cmd_list(args) -> int:
         sha_ok = ""
         if ok:
             got = common.sha256_hex(common.read_file(path))
-            sha_ok = " sha256 OK" if got == common.stock_profile(info, got).get("sha256") else " sha256 MISMATCH!"
+            sha_ok = " sha256 OK" if got == info.get("sha256") else " sha256 MISMATCH!"
         print("  %-6s  %-24s  %s%s" % (d, info.get("name", "?"), _rel(path), sha_ok))
     if not any_dev:
         print("  （无）")
@@ -137,9 +137,8 @@ def _patch_one(device_id: str, key_text: str, out_dir: str,
     mod = _load(device_id)
     info = mod.DEVICE
     key = common.key_from_text(key_text)
-    src = _read_original(mod)
-    info = common.stock_profile(info, common.sha256_hex(src))
     norm_opts = common.normalize_options(info, options)
+    src = _read_original(mod)
     sec_norm = antireplay.normalize_ar_secret(ar_secret)
     sec_meta = antireplay.classify_ar_secret(sec_norm)
     with antireplay.ar_secret_context(sec_norm):

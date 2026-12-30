@@ -321,11 +321,9 @@ class NativeMenus(unittest.TestCase):
 
 # (theme / scene initialization, scene switch). LVGL moves as a unit.
 _COMPACT = {
-    "v1mids": (0x463C8, 0x1D2C8),
     "v480s": (0x46714, 0x1D614),
     "v480c": (0x466F8, 0x1D5B0),
     "v480n": (0x45C70, 0x1C730),
-    "v1midf": (0x4621C, 0x1D0FC),
     "v480f": (0x46508, 0x1D3EC),
     "v480o": (0x4593C, 0x1C87C),
     "v1midn": (0x45940, 0x1C400),

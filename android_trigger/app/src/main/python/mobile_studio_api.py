@@ -19,13 +19,10 @@ for _p in (str(_HERE), str(_KP_DIR)):
 
 import openflash_update  # noqa: E402
 
-# Keep an activated content pack ahead of bundled sources after path setup.
 openflash_update.activate_content()
 
 import antireplay  # noqa: E402
 import common  # noqa: E402
-# Older installed content predates multiple stock revisions.
-_stock_profile = getattr(common, "stock_profile", lambda info, digest: info)
 import container as g3_container  # noqa: E402
 from flasher.auto_match import map_unified_options  # noqa: E402
 
@@ -84,7 +81,7 @@ def _serialize_option(opt: dict[str, Any]) -> dict[str, Any]:
 
 
 def list_devices_json() -> str:
-    """返回当前注册设备的完整元数据与全部增强选项 schema（与桌面版 /api/devices 一致）。"""
+    """返回全部 125 款设备的完整元数据与全部增强选项 schema（与桌面版 /api/devices 一致）。"""
     official = _load_official_sources()
     dev_pkg = importlib.import_module("devices")
     ids = sorted(m.name for m in pkgutil.iter_modules(dev_pkg.__path__) if not m.name.startswith("_"))
@@ -101,7 +98,7 @@ def list_devices_json() -> str:
             continue
         ext = os.path.splitext(img)[1].lower() or ".bin"
         src = official.get(did) or {}
-        raw_opts = list(_stock_profile(info, info.get("alternate_sha256")).get("options") or [])
+        raw_opts = list(info.get("options") or [])
         opts = [_serialize_option(o) for o in raw_opts if isinstance(o, dict) and o.get("id")]
         rows.append({
             "id": did,
@@ -111,7 +108,6 @@ def list_devices_json() -> str:
             "protocol": _infer_protocol(info, ext),
             "ext": ext,
             "version": str(src.get("version") or info.get("firmware_version") or ""),
-            "alternate_stock_sha256": info.get("alternate_sha256", ""),
             "stock_sha256": str(info.get("sha256") or src.get("sha256") or ""),
             "expected_filename": str(src.get("expected_filename") or os.path.basename(img) or f"{did}{ext}"),
             "urls": list(src.get("urls") or []),
@@ -184,7 +180,7 @@ def generate_firmware(
 
     expected_sha = str(info.get("sha256") or "").strip().lower()
     actual_sha = hashlib.sha256(src).hexdigest().lower()
-    if expected_sha and actual_sha not in (expected_sha, info.get("alternate_sha256")):
+    if expected_sha and actual_sha != expected_sha:
         return {
             "ok": False,
             "error": f"{device_id} 原厂固件 SHA-256 不匹配（期望 {expected_sha[:12]}，实际 {actual_sha[:12]}）",
@@ -194,7 +190,7 @@ def generate_firmware(
         dev_opts = json.loads(options_json) if options_json else {}
         if not isinstance(dev_opts, dict):
             return {"ok": False, "error": "options 必须是 JSON 对象"}
-        norm = common.normalize_options(_stock_profile(info, actual_sha), dev_opts)
+        norm = common.normalize_options(info, dev_opts)
         ar_norm = antireplay.normalize_ar_secret(ar_secret)
         key = common.validate_key(int(key16))
         with antireplay.ar_secret_context(ar_norm):
@@ -287,20 +283,3 @@ def update_download_core_json(data_dir: str, core_version: str, channel: str = "
         return json.dumps(out, ensure_ascii=False)
     except Exception as exc:
         return json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False)
-
-def access_status_json(data_dir: str) -> str:
-    try:
-        u = _update_module()
-        if data_dir: u.set_data_dir(data_dir)
-        return json.dumps(u.access_status(data_dir, "android"), ensure_ascii=False)
-    except Exception as exc:
-        return json.dumps({"ok": False, "authorized": False, "error": str(exc)}, ensure_ascii=False)
-
-def access_verify_json(data_dir: str, code: str) -> str:
-    try:
-        u = _update_module()
-        if data_dir: u.set_data_dir(data_dir)
-        result = u.authorize_access(code, "android", data_dir)
-        return json.dumps({"ok": True, "authorized": True, "epoch": result["epoch"]}, ensure_ascii=False)
-    except Exception as exc:
-        return json.dumps({"ok": False, "authorized": False, "error": str(exc)}, ensure_ascii=False)

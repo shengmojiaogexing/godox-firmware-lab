@@ -7,7 +7,6 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
-import android.widget.EditText
 import androidx.core.content.FileProvider
 import com.chaquo.python.Python
 import org.json.JSONArray
@@ -24,31 +23,14 @@ import java.util.concurrent.atomic.AtomicBoolean
 object UpdateManager {
     private val started = AtomicBoolean(false)
 
-    fun requireAuthorized(activity: Activity, onCancel: () -> Unit = {}, onAuthorized: () -> Unit) {
-        if (activity.isFinishing || activity.isDestroyed) return
-        Thread {
-            try {
-                val py = Python.getInstance().getModule("mobile_studio_api")
-                val access = JSONObject(py.callAttr("access_status_json", activity.filesDir.absolutePath).toString())
-                activity.runOnUiThread {
-                    if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
-                    if (access.optBoolean("authorized", false)) onAuthorized()
-                    else showAccess(activity, access.optString("qq_group", "546820728"), onCancel, onAuthorized)
-                }
-            } catch (e: Throwable) {
-                activity.runOnUiThread { Toast.makeText(activity, "授权检查失败，请联网重试", Toast.LENGTH_LONG).show(); onCancel() }
-            }
-        }.start()
-    }
-
     fun ensureChecked(activity: Activity) {
         if (!started.compareAndSet(false, true)) return
         Thread {
             try {
                 val core = try {
-                    activity.packageManager.getPackageInfo(activity.packageName, 0).versionName ?: "4.4.1"
+                    activity.packageManager.getPackageInfo(activity.packageName, 0).versionName ?: "4.4.0"
                 } catch (_: Throwable) {
-                    "4.4.1"
+                    "4.4.0"
                 }
                 val py = Python.getInstance().getModule("mobile_studio_api")
                 val json = py.callAttr("update_check_json", activity.filesDir.absolutePath, core).toString()
@@ -58,43 +40,6 @@ object UpdateManager {
                 // 网络/更新中心异常时静默跳过，不阻塞主流程
             }
         }.start()
-    }
-
-    private fun showAccess(activity: Activity, group: String, onCancel: () -> Unit, onAuthorized: () -> Unit) {
-        val input = EditText(activity).apply { hint = "授权码" }
-        val dialog = AlertDialog.Builder(activity)
-            .setTitle("软件授权")
-            .setMessage("请加入 QQ 群 $group 获取本轮授权码。")
-            .setView(input)
-            .setPositiveButton("验证", null)
-            .setNegativeButton("返回") { _, _ -> onCancel() }
-            .setOnCancelListener { onCancel() }
-            .show()
-        val button = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
-        button.setOnClickListener {
-            val code = input.text.toString().trim()
-            if (code.isBlank()) {
-                input.error = "请输入授权码"
-                return@setOnClickListener
-            }
-            button.isEnabled = false
-            Thread {
-                val result = runCatching {
-                    val py = Python.getInstance().getModule("mobile_studio_api")
-                    JSONObject(py.callAttr("access_verify_json", activity.filesDir.absolutePath, code).toString())
-                }.getOrNull()
-                activity.runOnUiThread {
-                    if (!dialog.isShowing || activity.isFinishing || activity.isDestroyed) return@runOnUiThread
-                    if (result?.optBoolean("authorized") == true) {
-                        dialog.dismiss()
-                        onAuthorized()
-                    } else {
-                        input.error = result?.optString("error", "授权失败") ?: "授权失败，请联网重试"
-                        button.isEnabled = true
-                    }
-                }
-            }.start()
-        }
     }
 
     private fun handleResult(activity: Activity, d: JSONObject) {
@@ -111,7 +56,7 @@ object UpdateManager {
             }
             val coreUpd = d.optJSONObject("core_update")
             if (coreUpd != null && coreUpd.length() > 0) {
-                showAnnouncements(activity, anns, onDone = { promptCore(activity, coreUpd, d.optString("core_version", "4.4.1")) })
+                showAnnouncements(activity, anns, onDone = { promptCore(activity, coreUpd, d.optString("core_version", "4.4.0")) })
             } else {
                 showAnnouncements(activity, anns)
             }

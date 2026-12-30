@@ -20,12 +20,6 @@ class OfficialSourceTest(unittest.TestCase):
             sources["x3pron"]["sha256"],
             "33b4c23add2be953e98f543a408ea182daea10bbc25ba57acd4964c6f66d0e56",
         )
-        mod = fetcher._load_device("x3pron")
-        meta = fetcher._device_meta("x3pron", mod)
-        self.assertEqual(fetcher._download_digest(mod, meta, sources["x3pron"]),
-                         sources["x3pron"]["sha256"])
-        self.assertEqual(fetcher._download_digest(mod, meta, {"sha256": "a" * 64}), meta["sha256"])
-        self.assertNotEqual(meta["sha256"], sources["x3pron"]["sha256"])
         payload = (b"X3 Pro N V1.14 fixture\n") * 8192
         expected = hashlib.sha256(payload).hexdigest()
         archive = io.BytesIO()

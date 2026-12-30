@@ -195,13 +195,6 @@ def _device_meta(device_id: str, mod) -> dict:
     }
 
 
-def _download_digest(mod, meta, source):
-    source_hash = ((source or {}).get("sha256") or "").lower()
-    if source_hash and source_hash == mod.DEVICE.get("alternate_sha256"):
-        return source_hash
-    return meta["sha256"] or source_hash
-
-
 def _build_device_status(device_id: str, mod, src_entry: dict | None) -> dict:
     meta = _device_meta(device_id, mod)
     image = meta["image"]
@@ -222,9 +215,7 @@ def _build_device_status(device_id: str, mod, src_entry: dict | None) -> dict:
             size = len(raw)
         except OSError:
             present = False
-    expected_sha = _download_digest(mod, meta, src_entry)
-    if present and actual_sha and actual_sha == meta["sha256"]:
-        expected_sha = actual_sha
+    expected_sha = meta["sha256"] or ((src_entry or {}).get("sha256") or "").lower()
     matches = bool(present and expected_sha and actual_sha == expected_sha)
 
     urls = [u for u in ((src_entry or {}).get("urls") or []) if isinstance(u, str) and u.strip()]
@@ -964,7 +955,7 @@ def fetch_one(
     sources = _load_sources()
     src_entry = sources.get(device_id)
     meta = _device_meta(device_id, mod)
-    expected_sha = _download_digest(mod, meta, src_entry)
+    expected_sha = meta["sha256"] or ((src_entry or {}).get("sha256") or "").lower()
     expected_fn = (src_entry or {}).get("expected_filename") or (
         os.path.basename(meta["image"]) if meta["image"] else ""
     )
@@ -985,15 +976,14 @@ def fetch_one(
         if not force and os.path.isfile(dst_path):
             try:
                 existing = common.read_file(dst_path)
-                cached_sha = _sha256_hex(existing)
-                if cached_sha in (expected_sha, meta["sha256"], mod.DEVICE.get("alternate_sha256")):
+                if _sha256_hex(existing) == expected_sha:
                     return {
                         "ok": True,
                         "device": device_id,
                         "status": "already_ready",
                         "source": "local",
                         "path": rel_dst,
-                        "sha256": cached_sha,
+                        "sha256": expected_sha,
                         "size": len(existing),
                     }
             except OSError:

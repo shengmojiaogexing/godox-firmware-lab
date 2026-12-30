@@ -934,28 +934,6 @@
     "version": "V1.03",
     "title": "V480O Firmware V1.03"
   },
-  "v1mids": {
-    "urls": [
-      "https://www.godox.com/Downloads/Godox_Firmware_V1midS_V1.00.zip",
-      "https://www.godox.com.cn/Downloads/Godox_Firmware_V1midS_V1.00.zip"
-    ],
-    "page_url": "https://www.godox.com/firmware-flash/",
-    "expected_filename": "V1midS_V1.00.bin",
-    "sha256": "96491c39ad8acf3fbc0d0a33dda2130cdb83057a7b4adaf6a026a0cdb66cceff",
-    "version": "V1.00",
-    "title": "V1mid S Firmware V1.00"
-  },
-  "v1midf": {
-    "urls": [
-      "https://www.godox.com/Downloads/Godox_Firmware_V1midF_V1.00.zip",
-      "https://www.godox.com.cn/Downloads/Godox_Firmware_V1midF_V1.00.zip"
-    ],
-    "page_url": "https://www.godox.com/firmware-flash/",
-    "expected_filename": "V1midF_V1.00.bin",
-    "sha256": "1edf59064f0da03bc9d4c0bd01582059cabdf48e95413be58e32c61f904564d6",
-    "version": "V1.00",
-    "title": "V1mid F Firmware V1.00"
-  },
   "v1midn": {
     "urls": [
       "https://www.godox.com/Downloads/Godox_Firmware_V1midN_V1.01.zip",

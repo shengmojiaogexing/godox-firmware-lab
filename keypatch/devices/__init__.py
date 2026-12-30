@@ -24,7 +24,7 @@ import hashlib
 import importlib
 import os
 
-# 已注册的设备 id（顺序 = CLI / studio 里的展示顺序；含分卡口和硬件版本的目标）。
+# 已注册的设备 id（顺序 = CLI / studio 里的展示顺序；覆盖全部 124 款官方公开固件）。
 DEVICE_IDS = [
     # ---- AD 外拍灯 / 影室灯系列（20 台）----
     "ad100", "ad100proii", "ad200", "ad200a", "ad200_v1", "ad200proii_mask",
@@ -45,12 +45,12 @@ DEVICE_IDS = [
     "x1tc", "x1tn", "x1ts", "x1tf", "x1to",
     "x1rc", "x1rn", "x1rs", "x1rc_g1", "x1rn_g1", "x1rs_g1",
     "xr", "xrs",
-    # ---- V1 / V1Pro / V100 / V480 / V1mid / Lux Master 热靴灯系列（25 台）----
+    # ---- V1 / V1Pro / V100 / V480 / V1mid / Lux Master 热靴灯系列（23 台）----
     "v1c", "v1s", "v1n", "v1f", "v1o", "v1p",
     "v1proc", "v1pron", "v1pros", "v1prof", "v1proo",
     "v100c", "v100n", "v100s", "v100f", "v100o",
     "v480c", "v480n", "v480s", "v480f", "v480o",
-    "v1midn", "v1mids", "v1midf", "luxmaster",
+    "v1midn", "luxmaster",
     # ---- iT30Pro / iT32 / iT32R 迷你引闪与闪光灯系列（9 台）----
     "it30proc", "it30pron", "it30pros", "it30prof", "it30proo", "it30prol",
     "it32", "it32_wz", "it32r",
@@ -172,7 +172,7 @@ def _firmware_info(info: dict) -> dict:
         out["sha256_actual"] = _sha256_file(path_abs)
         want = info.get("sha256")
         if want:
-            out["matches"] = out["sha256_actual"].lower() in (str(want).lower(), info.get("alternate_sha256"))
+            out["matches"] = (out["sha256_actual"].lower() == str(want).lower())
     except Exception as exc:  # noqa: BLE001
         out["present"] = False
         out["error"] = "%s: %s" % (type(exc).__name__, exc)

@@ -158,16 +158,6 @@ class FlasherProtocolsTest {
 
     @Test
     fun testG3FlasherV2AndLegacyAndDowngradeBlocked() {
-        checkG3("iT30ProS", 0x09)
-    }
-
-    @Test
-    fun rejectsEmptyLiveModelAndWrongBlockAck() {
-        checkG3("", 0x09)
-        checkG3("iT30ProS", 0x03)
-    }
-
-    private fun checkG3(model: String, blockAck: Int) {
         val payload = makeValidArmBin(2500) // 3 blocks
         val container = FirmwareProbe.packG3V2Container(payload, "iT30ProS_V1.08.bin")
         val fw = FirmwareProbe.inspect(container, "iT30ProS_V1.08.bin")
@@ -178,7 +168,6 @@ class FlasherProtocolsTest {
         var curBlock = ByteArrayOutputStream()
         var expectDataPackets = 0
 
-        var erased = false
         val mockHid = object : HidTransport {
             override fun writeReport(report65: ByteArray) {
                 if (expectDataPackets > 0) {
@@ -187,17 +176,17 @@ class FlasherProtocolsTest {
                     if (expectDataPackets == 0) {
                         writtenBlocks.add(curBlock.toByteArray())
                         curBlock = ByteArrayOutputStream()
-                        rxQueue.addLast(G3Flasher.buildFrame(blockAck))
+                        rxQueue.addLast(G3Flasher.buildFrame(0x09))
                     }
                     return
                 }
                 val parsed = G3Flasher.parseResponse(report65) ?: return
                 when (parsed.first) {
                     G3Flasher.CMD_PROBE -> {
-                        val idPayload = model.toByteArray(Charsets.UTF_8)
+                        val idPayload = "iT30ProS".toByteArray(Charsets.UTF_8)
                         rxQueue.addLast(G3Flasher.buildFrame(G3Flasher.RESP_PROBE_V2, idPayload))
                     }
-                    G3Flasher.CMD_PREPARE -> { erased = true; rxQueue.addLast(G3Flasher.buildFrame(0x01)) }
+                    G3Flasher.CMD_PREPARE -> rxQueue.addLast(G3Flasher.buildFrame(0x01))
                     G3Flasher.CMD_START -> rxQueue.addLast(G3Flasher.buildFrame(0x03))
                     G3Flasher.CMD_BLOCK_V2 -> expectDataPackets = 16
                 }
@@ -209,18 +198,6 @@ class FlasherProtocolsTest {
             override fun close() {}
         }
 
-        if (model.isEmpty() || blockAck != 0x09) {
-            if (model.isEmpty()) {
-                // Queue a stale scan result ahead of the empty live reply.
-                rxQueue.addLast(G3Flasher.buildFrame(G3Flasher.RESP_PROBE_V2, "iT30ProS".toByteArray()))
-            }
-            org.junit.Assert.assertThrows(G3ProtocolError::class.java) {
-                G3Flasher(mockHid).flash(fw, expectedV2 = true, expectedDeviceId = "iT30ProS")
-            }
-            assertEquals(model.isNotEmpty(), erased)
-            assertEquals(if (model.isEmpty()) 0 else 1, writtenBlocks.size)
-            return
-        }
         G3Flasher(mockHid).flash(fw, expectedV2 = true, expectedDeviceId = "iT30ProS")
         assertEquals(3, writtenBlocks.size)
         val flat = ByteArray(3 * 1024)
@@ -265,7 +242,6 @@ class FlasherProtocolsTest {
         val dfuBytes = makeSampleDfu(0x08010000L, appPayload)
         val fw = FirmwareProbe.inspect(dfuBytes, "AD200_V2.6.dfu")
 
-        var rejectData = true
         val flashMem = HashMap<Long, Byte>()
         var curAddr = 0x08010000L
         var state = G2Flasher.STATE_DFU_IDLE
@@ -281,7 +257,6 @@ class FlasherProtocolsTest {
                             if (cmd == G2Flasher.DFUSE_CMD_SET_ADDRESS) curAddr = addr
                             state = G2Flasher.STATE_DFU_DNLOAD_IDLE
                         } else if (wValue >= 2) {
-                            if (rejectData) return 0
                             val blk = wValue - 2
                             val base = curAddr + blk * 2048L
                             for (i in data.indices) flashMem[base + i] = data[i]
@@ -312,11 +287,6 @@ class FlasherProtocolsTest {
             override fun close() {}
         }
 
-        org.junit.Assert.assertThrows(G2ProtocolError::class.java) {
-            G2Flasher(mockDfu).flash(fw, verify = false)
-        }
-        assertTrue(flashMem.isEmpty())
-        rejectData = false
         G2Flasher(mockDfu).flash(fw, verify = true)
         for (i in appPayload.indices) {
             assertEquals(appPayload[i], flashMem[0x08010000L + i])

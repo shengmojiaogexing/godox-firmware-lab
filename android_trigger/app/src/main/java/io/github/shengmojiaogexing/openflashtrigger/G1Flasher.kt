@@ -58,11 +58,7 @@ class G1Flasher(
 
     private var transaction = 0
     private fun nextTx(): Int = (transaction++ and 0xFFFF)
-    private fun dnload(data: ByteArray, timeoutMs: Int = 5000) {
-        val sent = tx.controlOut(0x21, DFU_DNLOAD, nextTx(), iface, data, timeoutMs)
-        if (sent != data.size) throw G1ProtocolError("DFU 写入长度异常 $sent / ${data.size} 字节")
-    }
-
+    private fun dnload(data: ByteArray, timeoutMs: Int = 5000): Int = tx.controlOut(0x21, DFU_DNLOAD, nextTx(), iface, data, timeoutMs)
     private fun upload(length: Int, timeoutMs: Int = 5000): ByteArray = tx.controlIn(0xA1, DFU_UPLOAD, nextTx(), iface, length, timeoutMs)
 
     data class DfuStatus(val status: Int, val pollMs: Int, val state: Int)

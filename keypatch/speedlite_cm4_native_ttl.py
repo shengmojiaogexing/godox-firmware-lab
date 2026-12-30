@@ -458,15 +458,6 @@ SPEEDLITE_NATIVE_TTL_SPECS: dict[str, SpeedliteNativeTTLSpec] = {
         p0_3ev_va=0x080088E6, p0_3ev_orig10_hex="1e2984bfa1f11e00c0b2",
         sony_post_mode_ram=0x20000441,
     ),
-    "v1mids": SpeedliteNativeTTLSpec(
-        device_id="v1mids", brand="sony", proto_hi=0x20, base=0x08008000, cave_va=0x080A0000,
-        send_prop_va=0x080149F0, delay_us_va=0x08025A98,
-        hss_ram=0x200005BC, hss_mode="eq_1a",
-        b9_sites=((0x080198DE, "fbf787f8"), (0x08019ACE, "faf78fff")),
-        helper0_va=0x08008768,
-        p0_3ev_va=0x080088BE, p0_3ev_orig10_hex="1e2984bfa1f11e00c0b2",
-        sony_post_mode_ram=0x2000049D,
-    ),
     "v480s": SpeedliteNativeTTLSpec(
         device_id="v480s", brand="sony", proto_hi=0x20, base=0x08008000, cave_va=0x080A0000,
         send_prop_va=0x08014BC4, delay_us_va=0x08025DC0,
@@ -544,16 +535,6 @@ SPEEDLITE_NATIVE_TTL_SPECS: dict[str, SpeedliteNativeTTLSpec] = {
         fuji_gen1_0c38_va=0x080087D4,
         uxtb_nop_vas=(0x08008836, 0x08008978),
         fuji_gen_ram=0x20000421, fuji_zoom_ram=0x200004CE, fuji_sync_ram=0x20000512,
-    ),
-    "v1midf": SpeedliteNativeTTLSpec(
-        device_id="v1midf", brand="fuji", proto_hi=0x40, base=0x08008000, cave_va=0x080A0000,
-        send_prop_va=0x08014CC0, delay_us_va=0x080258E4,
-        hss_ram=0x20001267, hss_mode="nz",
-        b9_sites=((0x08019720, "fbf7cefa"), (0x0801994A, "fbf7b9f9")),
-        helper0_va=0x08008768, helper1_va=0x080088BC,
-        fuji_gen1_0c38_va=0x080087AC,
-        uxtb_nop_vas=(0x0800880E, 0x08008950),
-        fuji_gen_ram=0x2000047D, fuji_zoom_ram=0x20000526, fuji_sync_ram=0x2000056A,
     ),
     "v480f": SpeedliteNativeTTLSpec(
         device_id="v480f", brand="fuji", proto_hi=0x40, base=0x08008000, cave_va=0x080A0000,
@@ -890,7 +871,7 @@ def _meter_hooks(spec: SpeedliteNativeTTLSpec, normal: int, high: int):
     # The first B9 caller is the broadcast preflash. In the group loop
     # the two sync arms share a single UXTB, except S (one helper).
     at = spec.b9_sites[1][0]
-    wide = spec.device_id in ("v100f", "v480f", "v1midf", "it30prol")
+    wide = spec.device_id in ("v100f", "v480f", "it30prol")
     call = at - (14 if wide else 12)
     helper = spec.helper1_va or spec.helper0_va
     yield (call, t32_bl(call, helper) + t16_uxtb(2, 0),

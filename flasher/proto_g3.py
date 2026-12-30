@@ -190,7 +190,7 @@ def _probe_g3_device_for_flash(
     frame = build_g3_frame(G3_CMD_PROBE)
     budget = max(80, int(timeout_ms))
     last_id = ""
-    saw_v2 = invalid_id = False
+    saw_v2 = False
     for _ in range(4):
         _send_report(transport, frame, "G3 开刷同步 A0")
         deadline = time.monotonic() + budget / 4000.0
@@ -211,67 +211,9 @@ def _probe_g3_device_for_flash(
             except UnicodeDecodeError:
                 dev_id = ""
             if dev_id and dev_id.isprintable() and sum(c.isascii() and c.isalnum() for c in dev_id) >= 2:
-                if last_id and dev_id.casefold() != last_id.casefold():
-                    raise G3ProtocolError("连续握手型号不一致，已在擦除前停止")
                 last_id = dev_id
-            else:
-                invalid_id = True
             break
-    return saw_v2, "" if invalid_id else last_id
-
-
-class _BlockReplies:
-    """Track the reply convention for one device and one write session."""
-
-    def __init__(self, v2, model, status, pipeline):
-        self.v2 = v2
-        self.model = model.casefold()
-        self.status = status
-        self.pipeline = pipeline
-        self.command = self.bank = None
-        self.fixed = self.numbered = False
-        # Some G3 Legacy bootloaders return a non-zero status payload for the
-        # first data block. It is not a block-number echo. Keep it until block
-        # 1 so a repeated status response can be identified safely.
-        self._legacy_first_payload: bytes | None = None
-        self.legacy_opaque = False
-
-    def accept(self, index: int, cmd: int, payload: bytes) -> None:
-        if index == 0:
-            self.command = cmd
-            if self.pipeline and cmd == 5 and payload.startswith(b"Go"):
-                self.status = payload
-            self.fixed = cmd == 5 and payload == self.status
-        if self.v2:
-            valid = cmd == self.command and (cmd == 9 or
-                (cmd == 5 and (self.pipeline or (self.model == "it30pros" and self.fixed))))
-        else:
-            if index >= 256 and self.bank is None:
-                self.bank = cmd != 5
-            valid = cmd == (5 | ((index >> 8) << 4) if self.bank else 5)
-        if not valid or (self.fixed and payload != self.status):
-            raise G3ProtocolError(f"G3 数据块 {index} ACK 错误 0x{cmd:02X}")
-        if not self.fixed and not self.v2:
-            if self.legacy_opaque:
-                return
-            if index == 0 and not self.numbered and any(payload):
-                self._legacy_first_payload = bytes(payload)
-                return
-            if (
-                index == 1
-                and self._legacy_first_payload is not None
-                and bytes(payload) == self._legacy_first_payload
-            ):
-                # Repeated opaque ACK payloads are a device status convention,
-                # not a sequence echo. Keep command and transport validation,
-                # and relax only the ambiguous sequence field for this session.
-                self.legacy_opaque = True
-                return
-        if not self.fixed and (self.numbered or any(payload)):
-            self.numbered = True
-            width = 4 if self.v2 else 1
-            if int.from_bytes(payload[:width], "big") != index % (1 << (8 * width)):
-                raise G3ProtocolError(f"G3 数据块 {index} ACK 序号不符")
+    return saw_v2, last_id
 
 
 class G3Flasher:
@@ -286,11 +228,6 @@ class G3Flasher:
             raw = self.tx.read_report(timeout_ms=5)
             if not raw:
                 break
-
-    @staticmethod
-    def _check_identity(reply, model):
-        if reply[0] != G3_RESP_PROBE_V2 or reply[1].split(b"\0", 1)[0].strip().lower() != model.encode().lower():
-            raise G3ProtocolError("G3 延迟握手回复型号不匹配")
 
     def _wait_ack(
         self,
@@ -441,16 +378,8 @@ class G3Flasher:
             return_probe=bool(v2_mode),
         )
 
-        pipeline = bool(v2_mode and prepare_ack[0] == G3_RESP_PROBE_V2)
-        if pipeline:
-            self._check_identity(prepare_ack, device_id)
-        elif prepare_ack[0] != 0x01:
-            raise G3ProtocolError(f"擦除 ACK 不匹配 0x{prepare_ack[0]:02X}，已停止写入")
-        if cancel_check and cancel_check():
-            raise G3ProtocolError("擦除后已取消")
-
         # 5. cmd=0x02 开始写入（state 6 & 7）
-        report("erase", 0, total_bytes, "准备应答延迟，等待设备确认" if pipeline else "设备擦除完成，发送开始传输指令 (cmd=0x02)...")
+        report("erase", 0, total_bytes, "设备擦除完成，发送开始传输指令 (cmd=0x02)...")
         _send_report(self.tx, build_g3_frame(G3_CMD_START), "G3 启动传输")
         start_ack = self._wait_ack(
             "启动传输 (cmd=0x02)",
@@ -458,22 +387,16 @@ class G3Flasher:
             cancel_check=cancel_check,
             return_probe=bool(v2_mode and prepare_ack[0] == G3_RESP_PROBE_V2),
         )
-        if not pipeline and start_ack[0] != 0x03:
-            raise G3ProtocolError(f"启动 ACK 不匹配 0x{start_ack[0]:02X}，已停止写入")
+        pipeline = bool(v2_mode and prepare_ack[0] == G3_RESP_PROBE_V2)
         if pipeline and start_ack[0] != G3_RESP_PROBE_V2:
             raise G3ProtocolError(
                 "检测到 G3 V2.0 延迟响应后，启动阶段返回了非 A1 回包，"
                 f"实际为 0x{start_ack[0]:02X}，已停止流水线写入"
             )
 
-        if pipeline:
-            self._check_identity(start_ack, device_id)
-        status = (prepare_ack[1] if not pipeline and prepare_ack[1].startswith(b"Go")
-                  and prepare_ack[1] == start_ack[1] else None)
-        replies = _BlockReplies(v2_mode, device_id, status, pipeline)
         # 6. 逐 1024B 块发送（state 8 & 9）
         report("write", 0, total_bytes, f"开始发送 {total_blocks} 块数据")
-        confirmed_bytes = 0
+        sent_bytes = 0
         for blk_idx in range(total_blocks):
             if cancel_check and cancel_check():
                 raise G3ProtocolError("用户中止了 G3 刷写（注意：芯片已擦除，请重新完整刷入）")
@@ -497,30 +420,31 @@ class G3Flasher:
                 cancel_check=cancel_check,
                 return_probe=pipeline,
             )
-            # #109: the first three replies belong to A0, prepare and start.
-            if pipeline and blk_idx < 3:
-                if blk_idx == 0:
-                    self._check_identity(block_ack, device_id)
-                elif not (block_ack[0] == 2 * blk_idx - 1 or
-                          (block_ack[0] == 2 * blk_idx - 2 and block_ack[1] == b"\x01" + bytes(56))):
-                    raise G3ProtocolError(f"G3 延迟 ACK 阶段错误，块 {blk_idx}")
-            else:
-                replies.accept(blk_idx - (3 if pipeline else 0), *block_ack)
-            confirmed_bytes = min(total_bytes, max(0, blk_idx + 1 - (3 if pipeline else 0)) * G3_BLOCK_SIZE)
+            if pipeline:
+                expected = (
+                    G3_RESP_PROBE_V2 if blk_idx == 0 else
+                    G3_CMD_PREPARE if blk_idx == 1 else
+                    G3_CMD_START if blk_idx == 2 else
+                    (0x05, 0x09)
+                )
+                actual = block_ack[0]
+                valid = actual == expected if isinstance(expected, int) else actual in expected
+                if not valid:
+                    raise G3ProtocolError(
+                        f"G3 V2.0 延迟响应序列异常：第 {blk_idx + 1} 块收到 "
+                        f"0x{actual:02X}，期望 {expected!r}，已停止写入"
+                    )
+            sent_bytes = min(total_bytes, (blk_idx + 1) * G3_BLOCK_SIZE)
             report(
                 "write",
-                confirmed_bytes,
+                sent_bytes,
                 total_bytes,
-                f"正在写入 {proto_label} ({blk_idx + 1}/{total_blocks} 块 · {confirmed_bytes}/{total_bytes} 字节)",
+                f"正在写入 {proto_label} ({blk_idx + 1}/{total_blocks} 块 · {sent_bytes}/{total_bytes} 字节)",
             )
 
-        if pipeline:
-            report("write", confirmed_bytes, total_bytes, f"已发送全部数据，末尾 {total_bytes-confirmed_bytes} 字节未确认，请检查设备状态，勿自动重刷")
-        else:
-            report("done", total_bytes, total_bytes, f"{proto_label} 刷写成功")
+        report("done", total_bytes, total_bytes, f"{proto_label} 刷写成功")
         return {
-            "bytes_sent": total_bytes,
-            "bytes_written": confirmed_bytes,
+            "bytes_written": total_bytes,
             "blocks": total_blocks,
             "v2_mode": v2_mode,
             "device_id": device_id,

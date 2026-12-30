@@ -149,8 +149,7 @@ class G2Flasher(
     }
 
     private fun dnload(wValue: Int, data: ByteArray, timeoutMs: Int = 5000) {
-        val sent = tx.controlOut(0x21, DFU_DNLOAD, wValue, iface, data, timeoutMs)
-        if (sent != data.size) throw G2ProtocolError("DFU 写入长度异常 $sent / ${data.size} 字节")
+        tx.controlOut(0x21, DFU_DNLOAD, wValue, iface, data, timeoutMs)
     }
 
     private fun upload(wValue: Int, length: Int, timeoutMs: Int = 5000): ByteArray =

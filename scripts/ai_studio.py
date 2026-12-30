@@ -208,8 +208,8 @@ def get_image(server, rows, args):
             raise Halt("input_missing")
         with args.file.open("rb") as source:
             data = source.read(server.MAX_UPLOAD + 1)
-        row = next(r for r in rows if r["id"] == args.device)
-        if len(data) > server.MAX_UPLOAD or hashlib.sha256(data).hexdigest() not in row.get("stock_digests", [row["original_sha256"]]):
+        expected = next(r["original_sha256"] for r in rows if r["id"] == args.device)
+        if len(data) > server.MAX_UPLOAD or hashlib.sha256(data).hexdigest() != expected:
             raise Halt("input_rejected")
         if item["state"] == "missing":
             server.api_upload(args.device, data)
@@ -312,7 +312,7 @@ def read_input(path, limit):
 
 def identify(rows, data):
     digest = updates.sha(data)
-    ids = [r["id"] for r in rows if digest in r.get("stock_digests", [r.get("original_sha256")])]
+    ids = [r["id"] for r in rows if r.get("original_sha256") == digest]
     if not ids:
         raise Halt("input_rejected")
     return ids
@@ -499,7 +499,7 @@ def ensure_inputs(server, rows, devices, args):
             if (device not in sources and not app.is_symlink() and cached.is_file()
                     and cached.resolve().is_relative_to((app / "devices").resolve())):
                 data = read_input(cached, server.MAX_UPLOAD)
-                if updates.sha(data) in row.get("stock_digests", [row["original_sha256"]]):
+                if updates.sha(data) == row["original_sha256"]:
                     sources[device] = data
             if device in sources:
                 server.api_upload(device, sources[device])
@@ -627,8 +627,6 @@ def activate_rules(updater):
                 or any(updates.sha((active / name).read_bytes()) != checksum
                        for name, checksum in files.items())):
             raise Halt("invalid_update")
-        if updater.checkout_supersedes_pack(str(ROOT)):
-            return ""
         # On older source trees Studio prepends the built-in path unless present.
         sys.path.insert(0, str(ROOT / "keypatch"))
         if updater.activate_content(str(ROOT)) != version:

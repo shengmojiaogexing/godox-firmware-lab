@@ -30,8 +30,8 @@ UPDATE_BASE = os.environ.get("OPENFLASH_UPDATE_BASE", "https://studio.zero-ai.cl
 CHANNEL = os.environ.get("OPENFLASH_CHANNEL", "stable")
 PLATFORM_WINDOWS = "windows"
 PLATFORM_ANDROID = "android"
-CORE_VERSION_WINDOWS = "9.1.2-r12"
-CORE_VERSION_ANDROID = "4.4.1"
+CORE_VERSION_WINDOWS = "9.1.2-r7"
+CORE_VERSION_ANDROID = "4.4.0"
 
 # 与服务器 /opt/zero-studio/shared/openflash/signing/private.pem 对应的 RSA-2048 公钥
 PUBLIC_N_B64 = (
@@ -39,7 +39,6 @@ PUBLIC_N_B64 = (
 )
 PUBLIC_E = 65537
 _SHA256_DIGESTINFO_PREFIX = bytes.fromhex("3031300d060960864801650304020105000420")
-_SERVICE_TIMEOUT = 15.0  # seconds; slow links can take over 10 s to return the first byte
 _MAX_MANIFEST_BYTES = 4 * 1024 * 1024
 _MAX_PACK_BYTES = 128 * 1024 * 1024
 _UA = "OpenFlashStudio-Updater/1.0"
@@ -195,30 +194,6 @@ def active_content_dir(root: str | None = None) -> str:
     return d if os.path.isdir(os.path.join(d, "keypatch")) else ""
 
 
-def checkout_supersedes_pack(root: str) -> bool:
-    """Prefer newer checked-out source over its own older automatic snapshot.
-
-    Explicit/manual packs, packaged clients and unknown histories keep normal
-    priority. Never delete or rewrite the installed pointer.
-    """
-    if getattr(sys, "frozen", False) or not (Path(root) / ".git").exists():
-        return False
-    ptr = current_pointer(root)
-    commit = ptr.get("commit")
-    if not isinstance(commit, str) or len(commit) != 40 or any(c not in "0123456789abcdef" for c in commit):
-        return False
-    if not str(ptr.get("version", "")).endswith("-" + commit[:7]):
-        return False
-    import subprocess
-    try:
-        return subprocess.run(
-            ["git", "merge-base", "--is-ancestor", commit, "HEAD^"], cwd=root,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3,
-        ).returncode == 0
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-
-
 def activate_content(root: str | None = None) -> str:
     """把已安装内容包的 keypatch 目录放到 sys.path 最前，必须在 import keypatch 之前调用。"""
     if root:
@@ -241,7 +216,7 @@ def activate_content(root: str | None = None) -> str:
 # --------------------------------------------------------------------------- #
 # HTTP / Manifest
 # --------------------------------------------------------------------------- #
-def _request_json(url: str, timeout: float = _SERVICE_TIMEOUT) -> dict[str, Any]:
+def _request_json(url: str, timeout: float = 10.0) -> dict[str, Any]:
     req = urllib.request.Request(url, headers={"User-Agent": _UA, "Accept": "application/json"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         raw = resp.read(_MAX_MANIFEST_BYTES)
@@ -251,42 +226,28 @@ def _request_json(url: str, timeout: float = _SERVICE_TIMEOUT) -> dict[str, Any]
     return data
 
 
-def _download_to(url: str, dest: str, *, max_bytes: int = _MAX_PACK_BYTES, timeout: float = 120.0,
-                 progress: Any = None, retries: int = 2) -> str:
+def _download_to(url: str, dest: str, *, max_bytes: int = _MAX_PACK_BYTES, timeout: float = 30.0,
+                 progress: Any = None) -> str:
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     tmp = dest + ".part.%d" % os.getpid()
+    total = 0
     req = urllib.request.Request(url, headers={"User-Agent": _UA})
-    attempts = max(0, int(retries)) + 1
-    for attempt in range(attempts):
-        total = 0
-        try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp, open(tmp, "wb") as out:
-                while True:
-                    chunk = resp.read(1024 * 256)
-                    if not chunk:
-                        break
-                    total += len(chunk)
-                    if total > max_bytes:
-                        raise ValueError("download too large: %d > %d" % (total, max_bytes))
-                    out.write(chunk)
-                    if callable(progress):
-                        try:
-                            progress(total)
-                        except Exception:
-                            pass
-            os.replace(tmp, dest)
-            return dest
-        except Exception as exc:
-            retryable = isinstance(exc, (OSError, urllib.error.URLError))
-            if not retryable or attempt + 1 >= attempts:
-                raise
-            time.sleep(min(1.0 + attempt, 3.0))
-        finally:
-            try:
-                os.remove(tmp)
-            except OSError:
-                pass
-    raise RuntimeError("download retry loop exhausted")
+    with urllib.request.urlopen(req, timeout=timeout) as resp, open(tmp, "wb") as out:
+        while True:
+            chunk = resp.read(1024 * 256)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_bytes:
+                raise ValueError("download too large: %d > %d" % (total, max_bytes))
+            out.write(chunk)
+            if callable(progress):
+                try:
+                    progress(total)
+                except Exception:
+                    pass
+    os.replace(tmp, dest)
+    return dest
 
 
 def manifest_url(platform: str, core_version: str, channel: str = CHANNEL) -> str:
@@ -294,7 +255,7 @@ def manifest_url(platform: str, core_version: str, channel: str = CHANNEL) -> st
     return f"{UPDATE_BASE}/api/v1/manifest?{qs}"
 
 
-def fetch_manifest(platform: str, core_version: str, channel: str = CHANNEL, timeout: float = _SERVICE_TIMEOUT) -> dict[str, Any]:
+def fetch_manifest(platform: str, core_version: str, channel: str = CHANNEL, timeout: float = 10.0) -> dict[str, Any]:
     return _request_json(manifest_url(platform, core_version, channel), timeout=timeout)
 
 
@@ -303,7 +264,7 @@ def announcements_url(platform: str = "", core_version: str = "", channel: str =
     return f"{UPDATE_BASE}/api/v1/announcements?{qs}"
 
 
-def check_updates(platform: str, core_version: str, channel: str = CHANNEL, timeout: float = _SERVICE_TIMEOUT,
+def check_updates(platform: str, core_version: str, channel: str = CHANNEL, timeout: float = 10.0,
                   root: str | None = None) -> dict[str, Any]:
     try:
         manifest = fetch_manifest(platform, core_version, channel, timeout=timeout)
@@ -312,12 +273,7 @@ def check_updates(platform: str, core_version: str, channel: str = CHANNEL, time
     cur_content = active_content_version(root)
     content = manifest.get("content") or None
     content_update = None
-    if content and cur_content and content.get("version") == cur_content and active_content_dir(root):
-        old_sha = current_pointer(root).get("sha256")
-        if old_sha and content.get("sha256") and old_sha != content["sha256"]:
-            return {"ok": False, "error": "同一版本的内容包摘要发生变化，请等待新的版本号",
-                    "platform": platform, "core_version": core_version, "current_content": cur_content}
-    if content and str(content.get("version") or "") and (str(content.get("version")) != cur_content or not active_content_dir(root)):
+    if content and str(content.get("version") or "") and str(content.get("version")) != cur_content:
         content_update = {
             "version": content.get("version"),
             "notes": content.get("notes", ""),
@@ -391,8 +347,6 @@ def install_content_pack(manifest: dict[str, Any], platform: str, core_version: 
     os.makedirs(base, exist_ok=True)
     current = current_pointer(root)
     if current.get("version") == version and active_content_dir(root):
-        if current.get("sha256") and current["sha256"] != sha:
-            raise ValueError("同一版本的内容包摘要发生变化，保留原安装")
         return {"version": version, "changed": False, "activated": False}
     packs_dir = os.path.join(openflash_root(root), "tmp")
     os.makedirs(packs_dir, exist_ok=True)
@@ -491,7 +445,7 @@ def download_core_update(platform: str, core_version: str, channel: str = CHANNE
     core_json_url = core.get("manifest_url") or ""
     if not core_json_url:
         raise ValueError("core manifest_url missing")
-    cj = _request_json(core_json_url, timeout=_SERVICE_TIMEOUT)
+    cj = _request_json(core_json_url, timeout=15)
     sig = str(cj.get("signature") or "")
     core_meta = cj.get("core") or {}
     if sig:
@@ -557,62 +511,6 @@ def _main(argv: list[str] | None = None) -> int:
         return 0
     ap.print_help()
     return 1
-
-
-def access_file(root=None):
-    return os.path.join(openflash_root(root), "access.json")
-
-
-def _access_request(route, body):
-    req = urllib.request.Request(UPDATE_BASE + "/api/v1/access/" + route,
-        data=json.dumps(body).encode(), headers={"User-Agent": _UA, "Content-Type": "application/json"})
-    try:
-        with urllib.request.urlopen(req, timeout=_SERVICE_TIMEOUT) as resp:
-            data = json.loads(resp.read(8192))
-    except urllib.error.HTTPError as exc:
-        if exc.code == 403:
-            raise ValueError("授权码不正确、已过期或新授权已关闭") from exc
-        raise ValueError("授权服务暂不可用，请稍后重试") from exc
-    except (OSError, ValueError) as exc:
-        raise ValueError("无法连接授权服务，请联网重试") from exc
-    if not isinstance(data, dict) or data.get("ok") is not True:
-        raise ValueError("无效的授权响应")
-    return data
-
-
-def access_status(root=None, platform="windows"):
-    item = _read_json(access_file(root), {})
-    try:
-        if isinstance(item, dict) and item.get("token") and item.get("platform") == platform:
-            data = _access_request("check", {"token":item["token"], "platform":platform,
-                                              "client_id":item.get("client_id", "")})
-        else:
-            data = _request_json(UPDATE_BASE + "/api/v1/access/status", timeout=_SERVICE_TIMEOUT)
-            data["authorized"] = False
-        return {"ok": True, "authorized": data.get("authorized") is True,
-                "open": data.get("open") is True, "qq_group": data.get("qq_group") or "546820728",
-                "epoch": data.get("epoch")}
-    except (ValueError, OSError):
-        return {"ok": True, "authorized": False, "qq_group": "546820728",
-                "message": "暂时无法确认授权，请联网重试"}
-
-
-def access_allowed(root=None, platform="windows"):
-    item = _read_json(access_file(root), {})
-    return bool(isinstance(item, dict) and item.get("token") and item.get("platform") == platform
-                and access_status(root, platform)["authorized"])
-
-
-def authorize_access(code, platform="windows", root=None):
-    import secrets
-    if not code.strip() or len(code) > 64:
-        raise ValueError("请输入有效授权码")
-    client_id = secrets.token_hex(16)
-    data = _access_request("verify", {"code":code.strip(), "platform":platform, "client_id":client_id})
-    if not data.get("token") or data.get("client_id") != client_id or data.get("platform") != platform:
-        raise ValueError("授权响应与客户端不匹配")
-    _write_json_atomic(access_file(root), {k:data[k] for k in ("token","epoch","client_id","platform")})
-    return data
 
 
 if __name__ == "__main__":

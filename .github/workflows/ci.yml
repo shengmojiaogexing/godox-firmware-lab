@@ -32,9 +32,7 @@ jobs:
           node --check studio/static/openflash-update.js
 
       - name: Update center manual release retention
-        run: |
-          python openflash_server/test_github_sync.py -v
-          python -m unittest openflash_server.test_access openflash_server.test_release_store studio.tests.test_update_cli -v
+        run: python openflash_server/test_github_sync.py -v
 
       - name: Device registry
         run: python keypatch/keypatch.py list
@@ -103,7 +101,6 @@ jobs:
           node studio/tests/probe_min_power_ui.mjs
           node studio/tests/probe_ar_file.mjs
           node studio/tests/probe_usb_reliability.mjs
-          node studio/tests/probe_runtime_access.mjs
 
       - name: Studio front-end smoke (server + static)
         run: |

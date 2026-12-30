@@ -247,76 +247,6 @@ def audit(actor: str, role: str, action: str, detail: str = "") -> None:
         pass
 
 
-def access_hash(code: str) -> str:
-    return hmac.new(session_secret(), ("access-code:" + code.strip()).encode(), "sha256").hexdigest()
-
-
-def _access_values(con):
-    return {r["key"]: r["value"] for r in con.execute("SELECT key,value FROM state WHERE key GLOB 'access_*'")}
-
-
-def _access_public(values):
-    return {"open": values.get("access_open") == "1",
-            "epoch": int(values.get("access_epoch", "1")),
-            "qq_group": values.get("access_qq_group", "546820728"),
-            "has_code": bool(values.get("access_code_hash")),
-            "rotated_at": values.get("access_rotated_at", "")}
-
-
-def access_snapshot() -> dict[str, Any]:
-    with db() as con:
-        return _access_public(_access_values(con))
-
-
-def access_rotate(open_download: bool, actor: str, role: str, qq_group: str = "") -> dict[str, Any]:
-    if not open_download:
-        return access_set_open(False, actor, role)
-    if qq_group and not re.fullmatch(r"[1-9][0-9]{4,11}", qq_group):
-        raise ValueError("请填写正确的 QQ 群号")
-    with db() as con:
-        con.execute("BEGIN IMMEDIATE")
-        current = _access_public(_access_values(con))
-        epoch = current["epoch"] + 1
-        code = f"OF-{epoch}-{secrets.token_hex(6).upper()}"
-        changes = {"access_open": "1", "access_epoch": str(epoch), "access_code_hash": access_hash(code),
-                   "access_qq_group": qq_group or current["qq_group"], "access_rotated_at": now_iso()}
-        con.executemany("INSERT OR REPLACE INTO state(key,value) VALUES(?,?)", changes.items())
-    audit(actor, role, "access.rotate", f"epoch={epoch}")
-    return {**_access_public(changes), "code": code}
-
-
-def access_set_open(open_download: bool, actor: str, role: str) -> dict[str, Any]:
-    if open_download:
-        return access_rotate(True, actor, role)
-    state_set("access_open", "0")
-    audit(actor, role, "access.close")
-    return access_snapshot()
-
-
-def _access_token(epoch, platform, client_id):
-    payload = json.dumps(["access-v1", epoch, platform, client_id], separators=(",", ":")).encode()
-    return hmac.new(session_secret(), payload, "sha256").hexdigest()
-
-
-def access_verify_code(code: str, platform: str, client_id: str) -> dict[str, Any]:
-    with db() as con:
-        values = _access_values(con)
-    snap = _access_public(values)
-    if not snap["open"]:
-        raise ValueError("当前未开放新授权，已授权用户可继续使用")
-    if not code or not hmac.compare_digest(access_hash(code), values.get("access_code_hash", "")):
-        raise ValueError("授权码不正确或已过期")
-    return {"ok": True, "token": _access_token(snap["epoch"], platform, client_id),
-            "epoch": snap["epoch"], "platform": platform, "client_id": client_id, "qq_group": snap["qq_group"]}
-
-
-def access_check(token: str, platform: str, client_id: str) -> dict[str, Any]:
-    snap = access_snapshot()
-    expected = _access_token(snap["epoch"], platform, client_id)
-    valid = snap["has_code"] and token.isascii() and hmac.compare_digest(token, expected)
-    return {"ok": True, **snap, "authorized": valid}
-
-
 # --------------------------------------------------------------------------- #
 # 密码 / 会话
 # --------------------------------------------------------------------------- #
@@ -491,29 +421,25 @@ def build_content_pack(tree_dir: Path, *, version: str, notes: str = "", commit:
     sig = sign_bytes(pack_bytes)
     filename = f"openflash-content-{version}.zip"
     dest = DATA_ROOT / "content" / "packs" / filename
-    # A release URL identifies immutable bytes, even while it is still a draft.
-    with tempfile.TemporaryDirectory(dir=DATA_ROOT / "tmp") as staging:
-        tmp = Path(staging) / filename
-        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zf:
-            zf.writestr("openflash-pack.json", pack_bytes)
-            zf.writestr("openflash-pack.sig", sig)
-            for rel, data in files.items():
-                zf.writestr(rel, data)
-        zip_sha = sha256_file(tmp)
-        size = tmp.stat().st_size
-        with db() as con:
-            con.execute("BEGIN IMMEDIATE")
-            if dest.exists() or con.execute(
-                "SELECT 1 FROM content_releases WHERE version=?", (version,)
-            ).fetchone():
-                raise ValueError("内容包版本已存在，请使用新版本号")
-            con.execute(
-                """INSERT INTO content_releases(version,filename,sha256,size,min_core_json,commit_sha,notes,status,published_at,created_by,created_by_role,pack_sha256)
-                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (version, filename, zip_sha, size, json.dumps(min_core, ensure_ascii=False), commit or "", notes or "", "ready",
-                 now_iso(), "", "", sha256_bytes(pack_bytes)),
-            )
-            os.replace(tmp, dest)
+    tmp = DATA_ROOT / "tmp" / (filename + ".tmp")
+    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("openflash-pack.json", pack_bytes)
+        zf.writestr("openflash-pack.sig", sig)
+        for rel, data in files.items():
+            zf.writestr(rel, data)
+    os.replace(tmp, dest)
+    zip_sha = sha256_file(dest)
+    size = dest.stat().st_size
+    with db() as con:
+        con.execute(
+            """INSERT INTO content_releases(version,filename,sha256,size,min_core_json,commit_sha,notes,status,published_at,created_by,created_by_role,pack_sha256)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+               ON CONFLICT(version) DO UPDATE SET filename=excluded.filename,sha256=excluded.sha256,size=excluded.size,
+                 min_core_json=excluded.min_core_json,commit_sha=excluded.commit_sha,notes=excluded.notes,published_at=excluded.published_at,
+                 pack_sha256=excluded.pack_sha256""",
+            (version, filename, zip_sha, size, json.dumps(min_core, ensure_ascii=False), commit or "", notes or "", "ready",
+             now_iso(), "", "", sha256_bytes(pack_bytes)),
+        )
     return {"version": version, "filename": filename, "sha256": zip_sha, "size": size,
             "min_core": min_core, "commit": commit or "", "notes": notes or "",
             "pack_sha256": sha256_bytes(pack_bytes)}

@@ -38,7 +38,7 @@
   const fab = document.createElement('button');
   fab.className = 'ofs-upd-fab'; fab.title = '检查更新与公告';
   fab.innerHTML = '<span class="ofs-upd-dot"></span><span>更新</span>';
-  (document.querySelector('.topbar-meta') || document.body).appendChild(fab);
+  document.body.appendChild(fab);
   const mask = document.createElement('div'); mask.className = 'ofs-upd-mask';
   mask.innerHTML = '<div class="ofs-upd-modal"><div class="ofs-upd-head"><b>OpenFlash Studio 更新中心</b><button class="ofs-upd-close" aria-label="关闭">×</button></div><div class="ofs-upd-body"></div></div>';
   document.body.appendChild(mask);

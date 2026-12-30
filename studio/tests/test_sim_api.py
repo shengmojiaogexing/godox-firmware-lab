@@ -17,7 +17,6 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
-from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STUDIO = os.path.dirname(HERE)
@@ -126,9 +125,6 @@ class SimLazyInitTest(unittest.TestCase):
 class SimApiFullTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        # 这组模拟器测试覆盖已授权后的工作流，授权闸门单独在 test_access 中验证。
-        cls._access_patch = patch.object(studio_server.ofs_updater, "access_allowed", return_value=True)
-        cls._access_patch.start()
         cls.builds_dir = tempfile.mkdtemp(prefix="studio-sim-test-")
         cls.httpd = studio_server.make_server("127.0.0.1", 0, cls.builds_dir)
         cls.port = cls.httpd.server_address[1]
@@ -140,7 +136,6 @@ class SimApiFullTest(unittest.TestCase):
         cls.httpd.shutdown()
         cls.httpd.server_close()
         shutil.rmtree(cls.builds_dir, ignore_errors=True)
-        cls._access_patch.stop()
 
     # ------------------------------------------------------------ 1. catalog
     def test_01_catalog_14_devices_and_channels(self):
@@ -1005,8 +1000,8 @@ class SimApiFullTest(unittest.TestCase):
         # 4) /api/firmware/status + /api/ble/* + /api/usbc/* 联调
         st, fws, _, _ = http_req(self.port, "/api/firmware/status")
         self.assertEqual(st, 200)
-        self.assertEqual(fws["total"], 127)
-        self.assertEqual(fws["fetchable"], 124)
+        self.assertEqual(fws["total"], 125)
+        self.assertEqual(fws["fetchable"], 122)
         st, bl, _, _ = http_req(
             self.port, "/api/ble/lights", "POST",
             {"name": "UL60Bi", "brand": "godox_mesh", "group": "A", "position": "key", "dim": 80, "cct": 5600, "flash_mode": True},

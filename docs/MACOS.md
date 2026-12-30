@@ -10,8 +10,8 @@
 
 | 想做什么 | 命令 |
 |---|---|
-| 在本机打包桌面应用 | 在准备好依赖和 PyInstaller 的环境中执行 `python3 scripts/build_flasher_exe.py` |
-| 源码调试 | `.venv/bin/python studio/server.py --port 18780 --open` |
+| 图形界面（推荐） | Finder 里**双击**根目录的 `启动神牛密钥工坊.command` |
+| 命令行起服务 | `bash scripts/start_studio.sh` |
 | 只准备环境（可重复执行） | `bash scripts/setup.sh` |
 | 起 X3-C 固件模拟机 | `bash scripts/start_x3_sim.sh` / `bash scripts/stop_x3_sim.sh` |
 | 列设备 / 探测 / 刷固件 | `tools/macflash/cli.py` 见 §4 |
@@ -19,7 +19,19 @@
 > X3-C 模拟机需要 `devices/x3c/firmware/X3_C_v1.38_app.bin`（原厂镜像，`.gitignore` 忽略）。
 > 缺这个文件时 `start_x3_sim.sh` 会立刻给出提示并退出，不会干等 60 秒。
 
-先运行 `bash scripts/setup.sh` 准备本机 `.venv`，再运行源码调试命令。若端口已被占用，请在 `--port` 后指定其他可用端口，如 `18781`。预编译应用不随源码提供。
+`启动神牛密钥工坊.command` 首次运行会自动：创建 `.venv` → `pip install -r requirements.txt`
+→（尽力）`pip install hidapi` → 在 `18780–18799` 里挑第一个空闲端口
+→ 启动 `studio/server.py --host 127.0.0.1 --port <port> --open`。
+
+> 首次双击若被 Gatekeeper 拦下：在「系统设置 → 隐私与安全性」里点「仍要打开」，
+> 或直接改用 `bash scripts/start_studio.sh`（不经过 App 校验）。
+> 若提示没有执行权限：`chmod +x 启动神牛密钥工坊.command scripts/*.sh`。
+
+端口被占用时会自动跳到下一个（`18781`、`18782`…）；想固定端口：
+
+```bash
+PORT=18900 bash scripts/start_studio.sh   # 或 PORT=18900 ./启动神牛密钥工坊.command（同支持）
+```
 
 ---
 
@@ -27,9 +39,9 @@
 
 | Windows | macOS | 说明 |
 |---|---|---|
-| `python scripts/build_flasher_exe.py` | `python3 scripts/build_flasher_exe.py` | 在各自平台打包 |
+| 双击 `启动神牛密钥工坊.bat` | 双击 `启动神牛密钥工坊.command` | 都会建/复用运行时、探空闲端口、开浏览器 |
 | `tools\setup.ps1 -UseSystem` | `bash scripts/setup.sh` | 都是「用系统 Python + 仓库内 `.venv`」，可重复执行 |
-| `python studio/server.py --open` | `.venv/bin/python studio/server.py --open` | 本机源码调试 |
+| `scripts\start_studio.bat` | `bash scripts/start_studio.sh` | 端口探测逻辑一致（`18780–18799`），不再用 `netstat` |
 | `scripts\start_x3_sim.bat`（→ `.ps1`） | `bash scripts/start_x3_sim.sh` | 端口 `18765`，已在运行且 `/api/health` 正常则复用 |
 | `scripts\stop_x3_sim.bat`（→ `.ps1`） | `bash scripts/stop_x3_sim.sh` | **只**结束能确认是本项目 `web_server.py` 的进程（首选 `lsof` + `ps` 校验 cmdline；另有**无条件生效**的双确认兜底：监听 `18765` 且 `/api/health` 自报 `service=X3C-Sim`），绝不 `pkill python` |
 | 官方 **Godox G3 / V2.0 升级软件** | `tools/macflash/` | 见 §4；协议与 G3 一致，但 ACK 语义未经实机验证 |
@@ -100,7 +112,7 @@ brew install unar            # 推荐：unar 支持 RAR4/RAR5，不需要 macFUS
 ## 4. macOS 原生刷写器 `tools/macflash/`
 
 用 Python + hidapi 直接与设备的 IAP 接口（HID **0483:572B**）对话，不依赖 Windows 的 G3。
-协议实现依据 本地研究记录 `keypatch/dev/g3/FINDINGS.md`（未随源码分发） §4 / §8：
+协议实现依据 [`keypatch/dev/g3/FINDINGS.md`](../keypatch/dev/g3/FINDINGS.md) §4 / §8：
 65 字节 report（`AA 55 cmd payload BE32(sum)`）、1024 B/块、16×64 B 数据包、每块 32 位累加和。
 
 ### 4.1 三步刷机
@@ -196,7 +208,7 @@ G3 USB HID 读回包回调的未文档化分支并未逐项覆盖。因此
    「打开文件」→ 选 `devices/<设备>/firmware/` 里的原厂固件 → 「更新」。
 3. 若官方工具也识别不到：检查 USB 线/接口，换机器再试；仍不行则考虑
    **SWD / ST-Link 直刷**（需拆机、找焊盘、可能要做读保护解锁，见
-   本地研究记录 `keypatch/dev/g3/FINDINGS.md`（未随源码分发） §8）。这一步风险明显更高。
+   [`keypatch/dev/g3/FINDINGS.md`](../keypatch/dev/g3/FINDINGS.md) §8）。这一步风险明显更高。
 4. 刷回原厂后如果仍异常，尝试重新进升级模式再刷一次（部分机型首次擦除后需要重新上电进入 BL）。
 
 **永远先备份**：`devices/<设备>/firmware/` 里的原始 `.bin` 就是你的回滚保险；该目录已被 `.gitignore`
@@ -208,7 +220,7 @@ G3 USB HID 读回包回调的未文档化分支并未逐项覆盖。因此
 
 **在 macOS arm64 上实测通过**（详见仓库提交说明里的自检输出）：
 
-- 历史启动器（已不随主仓分发）`启动神牛密钥工坊.command` / `scripts/*.sh` 语法（`bash -n`）与 `start_studio.sh` 实际起服务 + `/api/health`；
+- `启动神牛密钥工坊.command` / `scripts/*.sh` 语法（`bash -n`）与 `start_studio.sh` 实际起服务 + `/api/health`；
 - 基线：`keypatch.py list`、`antireplay.py`、`studio/tests/test_api.py`（`Ran 16 tests` + `OK`；
   skip 数只随 `devices/*/firmware/` 里已放的原厂固件数量变化：无固件 `skipped=7`、2 份 `skipped=2`、3 份 `skipped=1`）、
   `patch --device x3s --key 0xD798 --verify`（输出长度不变）；

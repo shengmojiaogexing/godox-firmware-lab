@@ -43,6 +43,7 @@ for path in (STUDIO, KEYPATCH):
 
 import server as studio_server  # noqa: E402
 
+
 def request(port, path, method="GET", data=None, headers=None, timeout=60):
     """返回 (status, body_bytes, headers)。"""
     url = "http://127.0.0.1:%d%s" % (port, path)
@@ -97,19 +98,6 @@ class ExportValidationTest(unittest.TestCase):
             patcher = mock.patch.object(studio_server, name, return_value=result)
             patcher.start()
             self.addCleanup(patcher.stop)
-
-    def test_identify_import_never_overwrites_another_cached_revision(self):
-        src = Path(self.info["image"])
-        stock = src.read_bytes()
-        other = b"other" * 12
-        self.info.update(sha256=studio_server._sha256(stock), alternate_sha256=studio_server._sha256(other))
-        self.assertTrue(studio_server.api_upload("test", stock, keep_existing=True)["ok"])
-        with self.assertRaises(studio_server.ApiError) as conflict:
-            studio_server.api_upload("test", other, keep_existing=True)
-        self.assertEqual(conflict.exception.status, 409)
-        self.assertEqual(src.read_bytes(), stock)
-        with self.assertRaises(studio_server.ApiError):
-            studio_server.api_upload("test", b"unknown", keep_existing=True)
 
     def test_invalid_options_never_retry_with_defaults(self):
         calls = []
@@ -320,9 +308,6 @@ class ExportValidationTest(unittest.TestCase):
 class StudioApiTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        access = patch.object(studio_server.ofs_updater, "access_allowed", return_value=True)
-        access.start()
-        cls.addClassCleanup(access.stop)
         cls.builds_dir = tempfile.mkdtemp(prefix="studio-test-builds-")
         cls.httpd = studio_server.make_server("127.0.0.1", 0, cls.builds_dir)
         cls.port = cls.httpd.server_address[1]
@@ -521,9 +506,7 @@ class StudioApiTest(unittest.TestCase):
                         self.assertIn("主控 Gr 滑动选组", features[title])
                 if model in self.V100_GR:
                     self.assertIn("无需开启 Gr", features["TTL 发射"])
-                device = studio_server._load_device(model).DEVICE
-                profile = studio_server._stock_profile(device, row["original_sha256"])
-                raw = profile.get("options", [])
+                raw = studio_server._load_device(model).DEVICE.get("options", [])
                 opts = row.get("options", [])
                 self.assertEqual(controls(opts), json.loads(json.dumps(controls(raw))))
                 for opt in opts:
@@ -537,46 +520,6 @@ class StudioApiTest(unittest.TestCase):
                             self.assertIn("标准原版协议", desc)
                 text = json.dumps(row, ensure_ascii=False)
                 self.assertNotRegex(text, r"TTL协议|TTL Proto|仅 X3 / X3 Pro|独立 TTL 收发选择|Godox原版协议")
-
-    def test_ad100proii_card_describes_the_menu_not_full_ar(self):
-        row = self.devices["ad100proii"]
-        features = row["feature_summary"]["added_features"]
-        names = [feature["name"] for feature in features]
-        text = json.dumps(features, ensure_ascii=False)
-        self.assertEqual(row["contributor"], "Eiranya")
-        self.assertIn("第 14 项 KEY 三态菜单", names)
-        self.assertIn("抗重放尚未启用", text)
-        self.assertIn("1/1024", text)
-        self.assertIn("1.1/1", text)
-        self.assertNotRegex(text, r"三层纵深抗重放|1/8192|1\.3/1")
-        self.assertNotIn("AR（抗重放）", row["usage"]["on"])
-
-    def test_ad100proii_legacy_pack_keeps_options_and_corrects_ar_hint(self):
-        device = studio_server._load_device("ad100proii").DEVICE
-        legacy = dict(device, usage=dict(device["usage"], on="ON 或 AR（抗重放）", toggle="滚动码待接入"),
-                      notes="刷入后只有打过同样密钥的引闪器能引闪本灯。")
-        with patch.object(studio_server, "_device_ids", return_value=["ad100proii"]), \
-                patch.object(studio_server, "_load_device", return_value=SimpleNamespace(DEVICE=legacy)):
-            row, = studio_server._device_rows()
-        for text in (row["notes"], row["usage"]["on"], row["usage"]["toggle"]):
-            self.assertIn("抗重放尚未启用", text)
-        self.assertEqual(row["options"], device["options"])
-        self.assertEqual(legacy["usage"]["on"], "ON 或 AR（抗重放）")
-
-    def test_x3pron_card_selects_stock_revision(self):
-        device = studio_server._load_device("x3pron").DEVICE
-        early, current = device["sha256"], device["alternate_sha256"]
-        for digest, selected, enabled in ((early, early, True), (current, current, False), (None, current, False)):
-            with self.subTest(digest=digest), patch.object(studio_server, "_device_ids", return_value=["x3pron"]), \
-                    patch.object(studio_server, "_cached_file_sha256", return_value=(bool(digest), 0, digest)):
-                row, = studio_server._device_rows()
-                opt = next(o for o in row["options"] if o["id"] == "native_ttl")
-                self.assertEqual(row["original_sha256"], selected)
-                self.assertIs(opt["default"], enabled)
-                self.assertEqual(row["firmware"]["matches"], bool(digest))
-                self.assertEqual("请勿开启" in opt["desc"], not enabled)
-                feature = next(f for f in row["feature_summary"]["added_features"] if f["name"] == "TTL 发射")
-                self.assertEqual(feature["effect"], opt["desc"])
 
     def test_ttl_legacy_content_display_is_non_mutating(self):
         device = {
@@ -1163,19 +1106,6 @@ class StudioApiTest(unittest.TestCase):
         self.assertIn("app.js", text)
         status, raw, _ = request(self.port, "/favicon.svg")
         self.assertIn(status, (200, 204))
-
-    def test_bundled_readme_images(self):
-        import re
-        md = (Path(REPO) / "README.md").read_text(encoding="utf-8")
-        images = set(re.findall(r'docs/images/[\w./-]+\.(?:png|jpg|svg)', md))
-        self.assertTrue(images)
-        for name in images:
-            with self.subTest(name=name):
-                status, raw, headers = request(self.port, "/" + name)
-                self.assertEqual(status, 200)
-                self.assertTrue(headers["Content-Type"].startswith("image/"))
-                self.assertEqual(raw, (Path(REPO) / name).read_bytes())
-        self.assertEqual(request(self.port, "/docs/images/missing.png")[0], 404)
 
     def test_path_traversal_blocked(self):
         status, _, _ = request(self.port, "/static/..%2fserver.py")

@@ -40,8 +40,7 @@ object MobileKeypatchBridge {
         val expectedFilename: String,
         val urls: List<String>,
         val containerBuiltin: Boolean,
-        val options: List<DeviceOptionSpec>,
-        val alternateStockSha256: String = ""
+        val options: List<DeviceOptionSpec>
     ) {
         fun toCatalogItem(): FirmwarePatcher.DeviceCatalogItem =
             FirmwarePatcher.DeviceCatalogItem(
@@ -57,7 +56,6 @@ object MobileKeypatchBridge {
                 ext = ext,
                 version = version,
                 stockSha256 = stockSha256,
-                alternateStockSha256 = alternateStockSha256,
                 stockSize = 0,
                 expectedFilename = expectedFilename,
                 urls = urls
@@ -125,7 +123,6 @@ object MobileKeypatchBridge {
                     ext = o.optString("ext", ".bin"),
                     version = o.optString("version", ""),
                     stockSha256 = o.optString("stock_sha256", ""),
-                    alternateStockSha256 = o.optString("alternate_stock_sha256", ""),
                     expectedFilename = o.optString("expected_filename", ""),
                     urls = urls,
                     containerBuiltin = o.optBoolean("container_builtin", false),
