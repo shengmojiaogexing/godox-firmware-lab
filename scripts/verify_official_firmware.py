@@ -42,8 +42,6 @@ def inspect_url(job, replay):
         name = Path(unquote(urlsplit(final).path)).name
         matches = []
         for model, source in models:
-            if fetcher._is_rar_head(data[:16], name) and not source.get("rar_sha256"):
-                raise ValueError(f"{model}: unregistered RAR archive")
             payload, member = fetcher.read_official_archive(
                 str(path), name, source, source["sha256"], source["expected_filename"], tmp)
             if digest(payload) != source["sha256"]:

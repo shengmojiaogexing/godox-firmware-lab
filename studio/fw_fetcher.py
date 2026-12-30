@@ -393,7 +393,7 @@ def _safe_member_basename(name: str) -> str:
 
 
 def _is_zip_head(head: bytes, name: str = "") -> bool:
-    return head.startswith((b"PK\x03\x04", b"PK\x05\x06")) or name.lower().endswith(".zip")
+    return head.startswith((b"PK\x03\x04", b"PK\x05\x06", b"PK00PK\x03\x04")) or name.lower().endswith(".zip")
 
 
 def _is_rar_head(head: bytes, name: str = "") -> bool:
@@ -534,6 +534,7 @@ def _match_from_zip_obj(
     expected_filename: str,
     tmp_dir: str,
     depth: int,
+    rar_sha256: tuple[str, ...] = (),
 ) -> tuple[bytes, str] | None:
     entries: list[tuple[int, zipfile.ZipInfo, str]] = []
     exp_lower = (expected_filename or "").lower()
@@ -561,43 +562,42 @@ def _match_from_zip_obj(
     entries.sort(key=lambda item: item[0])
 
     # 第一轮：按 sha256 精确匹配所有非嵌套压缩包成员
-    nested_candidates: list[tuple[zipfile.ZipInfo, str, bytes]] = []
+    nested_candidates: list[tuple[zipfile.ZipInfo, str]] = []
     for prio, info, decoded in entries:
+        if prio == 2:
+            nested_candidates.append((info, decoded))
+            continue
         data = _read_zip_member_bounded(zf, info)
         if _sha256_hex(data) == expected_sha256:
             return data, decoded
         head = data[:16]
-        if prio == 2 or _is_zip_head(head, decoded) or _is_rar_head(head, decoded):
-            nested_candidates.append((info, decoded, data))
+        if _is_zip_head(head) or _is_rar_head(head):
+            nested_candidates.append((info, decoded))
 
-    # 第二轮：递归嵌套压缩包
+    # 一次只读一个嵌套包。损坏的 ZIP 不交给系统工具，继续检查同层其他候选。
     if depth < MAX_NESTED_DEPTH:
-        for _info, decoded, data in nested_candidates:
-            head = data[:16]
-            if _is_zip_head(head, decoded):
-                try:
+        for info, decoded in nested_candidates:
+            try:
+                data = _read_zip_member_bounded(zf, info)
+                digest = _sha256_hex(data)
+                if digest == expected_sha256:
+                    return data, decoded
+                if _is_rar_head(data[:16]):
+                    if digest not in rar_sha256:
+                        continue
+                    with tempfile.NamedTemporaryFile(suffix=".rar", dir=tmp_dir, delete=False) as fh:
+                        fh.write(data)
+                    hit = _extract_matching_payload(
+                        fh.name, decoded, expected_sha256, expected_filename, tmp_dir,
+                        depth=depth + 1, raise_on_miss=False, rar_sha256=rar_sha256)
+                else:
                     with zipfile.ZipFile(io.BytesIO(data), "r") as sub_zf:
-                        hit = _match_from_zip_obj(sub_zf, expected_sha256, expected_filename, tmp_dir, depth + 1)
-                        if hit is not None:
-                            return hit
-                except (zipfile.BadZipFile, NotImplementedError, RuntimeError):
-                    pass
-            if _is_rar_head(head, decoded) or _is_zip_head(head, decoded):
-                suffix = ".rar" if _is_rar_head(head, decoded) else ".zip"
-                fd, nested_path = tempfile.mkstemp(prefix="nested-", suffix=suffix, dir=tmp_dir)
-                with os.fdopen(fd, "wb") as fh:
-                    fh.write(data)
-                hit = _extract_matching_payload(
-                    nested_path,
-                    decoded,
-                    expected_sha256,
-                    expected_filename,
-                    tmp_dir,
-                    depth=depth + 1,
-                    raise_on_miss=False,
-                )
+                        hit = _match_from_zip_obj(
+                            sub_zf, expected_sha256, expected_filename, tmp_dir, depth + 1, rar_sha256)
                 if hit is not None:
                     return hit
+            except (zipfile.BadZipFile, NotImplementedError, RuntimeError):
+                continue
     return None
 
 
@@ -607,6 +607,7 @@ def _scan_dir_for_sha256(
     expected_filename: str,
     tmp_dir: str,
     depth: int,
+    rar_sha256: tuple[str, ...] = (),
 ) -> tuple[bytes, str] | None:
     real_root = os.path.realpath(root_dir)
     exp_lower = (expected_filename or "").lower()
@@ -664,6 +665,7 @@ def _scan_dir_for_sha256(
                 tmp_dir,
                 depth=depth + 1,
                 raise_on_miss=False,
+                rar_sha256=rar_sha256,
             )
             if hit is not None:
                 return hit
@@ -678,6 +680,7 @@ def _extract_matching_payload(
     tmp_dir: str,
     depth: int = 0,
     raise_on_miss: bool = True,
+    rar_sha256: tuple[str, ...] = (),
 ) -> tuple[bytes, str] | None:
     if depth > MAX_NESTED_DEPTH:
         if raise_on_miss:
@@ -687,8 +690,11 @@ def _extract_matching_payload(
     with open(file_path, "rb") as fh:
         head = fh.read(16)
 
-    is_zip = _is_zip_head(head, orig_name)
-    is_rar = _is_rar_head(head, orig_name)
+    # Prefer the actual container over the final URL's filename after a redirect.
+    is_rar = _is_rar_head(head)
+    is_zip = not is_rar and _is_zip_head(head, orig_name)
+    if not is_zip and not is_rar:
+        is_rar = _is_rar_head(head, orig_name)
 
     if not is_zip and not is_rar:
         with open(file_path, "rb") as fh:
@@ -703,21 +709,22 @@ def _extract_matching_payload(
     if is_zip:
         try:
             with zipfile.ZipFile(file_path, "r") as zf:
-                hit = _match_from_zip_obj(zf, expected_sha256, expected_filename, tmp_dir, depth)
+                hit = _match_from_zip_obj(zf, expected_sha256, expected_filename, tmp_dir, depth, rar_sha256)
                 if hit is not None:
                     return hit
-        except (zipfile.BadZipFile, NotImplementedError, RuntimeError):
-            # 某些非标 zip 交由系统 bsdtar/7z 兜底尝试
-            ext_dir = tempfile.mkdtemp(prefix="ext-", dir=tmp_dir)
-            _extract_with_external(file_path, ext_dir)
-            hit = _scan_dir_for_sha256(ext_dir, expected_sha256, expected_filename, tmp_dir, depth + 1)
-            if hit is not None:
-                return hit
+        except (zipfile.BadZipFile, NotImplementedError, RuntimeError) as exc:
+            if raise_on_miss:
+                raise ValueError("官网 ZIP 不完整或不受支持") from exc
+            return None
 
     if is_rar:
+        if not rar_sha256 or _sha256_hex(common.read_file(file_path)) not in rar_sha256:
+            if raise_on_miss:
+                raise ValueError("官网 RAR 与登记的压缩包不一致，未解压。可手动导入已核对的固件文件")
+            return None
         ext_dir = tempfile.mkdtemp(prefix="ext-", dir=tmp_dir)
         _extract_with_external(file_path, ext_dir)
-        hit = _scan_dir_for_sha256(ext_dir, expected_sha256, expected_filename, tmp_dir, depth + 1)
+        hit = _scan_dir_for_sha256(ext_dir, expected_sha256, expected_filename, tmp_dir, depth + 1, rar_sha256)
         if hit is not None:
             return hit
 
@@ -1008,14 +1015,9 @@ def install_firmware(dst_path: str, data: bytes, expected_sha256: str, info: dic
 
 
 def read_official_archive(path, name, source, expected_sha, expected_filename, tmp_dir):
-    """Check known RAR containers before invoking an external archive utility."""
-    pinned = (source or {}).get("rar_sha256")
-    if pinned:
-        with open(path, "rb") as stream:
-            head = stream.read(16)
-        if _is_rar_head(head, name) and _sha256_hex(common.read_file(path)) not in pinned:
-            raise ValueError("官网 RAR 与登记的压缩包不一致，未解压。可手动导入已核对的固件文件")
-    return _extract_matching_payload(path, name, expected_sha, expected_filename, tmp_dir, depth=0)
+    """Only a registered RAR may reach the system unpacker, even inside a ZIP."""
+    pinned = tuple((source or {}).get("rar_sha256") or ())
+    return _extract_matching_payload(path, name, expected_sha, expected_filename, tmp_dir, rar_sha256=pinned)
 
 
 def fetch_one(

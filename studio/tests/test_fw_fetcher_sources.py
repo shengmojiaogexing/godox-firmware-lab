@@ -85,6 +85,76 @@ class OfficialSourceTest(unittest.TestCase):
                 fetcher.read_official_archive(str(path), path.name, src, src["sha256"], src["expected_filename"], tmp)
             unpack.assert_not_called()
 
+    def test_unregistered_rar_is_not_sent_to_system_tools(self):
+        source = fetcher.get_sources()["x3pron"]
+        with tempfile.TemporaryDirectory() as tmp, patch.object(fetcher, "_extract_with_external") as unpack:
+            path = Path(tmp, "unknown.rar")
+            path.write_bytes(b"Rar!\x1a\x07\x00" + b"unregistered")
+            for name in ("unknown.rar", "mirror.zip"):
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, "RAR"):
+                    fetcher.read_official_archive(
+                        str(path), name, source, source["sha256"], source["expected_filename"], tmp)
+            unpack.assert_not_called()
+
+    def test_damaged_zip_falls_back_to_second_mirror_without_system_tools(self):
+        payload = b"known input"
+        digest = hashlib.sha256(payload).hexdigest()
+        module = SimpleNamespace(DEVICE=dict(image="devices/test/firmware/app.bin", sha256=digest))
+        urls = ["https://www.godox.com/first.zip", "https://www.godox.com.cn/second.zip"]
+        source = dict(urls=urls, expected_filename="app.bin", sha256=digest)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(fetcher, "REPO", tmp), \
+                patch.object(fetcher, "_load_device", return_value=module), \
+                patch.object(fetcher, "_load_sources", return_value={"test": source}), \
+                patch.object(fetcher, "_extract_with_external") as unpack, \
+                patch.object(fetcher, "_download_to_temp") as download:
+            first, second = Path(tmp, "first.zip"), Path(tmp, "second.zip")
+            first.write_bytes(b"PK\x03\x04incomplete")
+            with zipfile.ZipFile(second, "w") as z:
+                z.writestr("app.bin", payload)
+            download.side_effect = [(str(first), urls[0]), (str(second), urls[1])]
+            result = fetcher.fetch_one("test", crawl_fallback=False)
+            self.assertTrue(result["ok"], result)
+            self.assertEqual(result["url"], urls[1])
+            self.assertEqual(Path(tmp, module.DEVICE["image"]).read_bytes(), payload)
+            unpack.assert_not_called()
+
+    def test_nested_archives_skip_unregistered_rar_and_try_remaining_zips(self):
+        payload = b"verified nested input"
+        digest = hashlib.sha256(payload).hexdigest()
+        inner = io.BytesIO()
+        with zipfile.ZipFile(inner, "w") as z:
+            z.writestr("firmware/app.bin", payload)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(fetcher, "_extract_with_external") as unpack:
+            outer = Path(tmp, "outer.zip")
+            with zipfile.ZipFile(outer, "w") as z:
+                z.writestr("unknown.rar", b"Rar!\x1a\x07\x00unregistered")
+                z.writestr("broken.zip", b"PK\x03\x04incomplete")
+                z.writestr("good.zip", inner.getvalue())
+            member = fetcher.read_official_archive(str(outer), outer.name, {}, digest, "app.bin", tmp)
+            self.assertEqual(member, (payload, "firmware/app.bin"))
+            unpack.assert_not_called()
+
+    def test_registered_rar_inside_zip_is_checked_against_the_selected_model(self):
+        payload = b"matched image"
+        digest = hashlib.sha256(payload).hexdigest()
+        archive = b"Rar!\x1a\x07\x00registered"
+        source = {"rar_sha256": [hashlib.sha256(archive).hexdigest()]}
+
+        def extract(path, directory):
+            self.assertEqual(Path(path).read_bytes(), archive)
+            Path(directory, "app.bin").write_bytes(payload)
+
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(fetcher, "_extract_with_external", side_effect=extract) as unpack:
+            path = Path(tmp, "download")
+            with zipfile.ZipFile(path, "w") as z:
+                z.writestr("irrelevant.rar", b"Rar!\x1a\x07\x00other")
+                z.writestr("official.rar", archive)
+            path.write_bytes(b"PK00" + path.read_bytes())
+            member = fetcher.read_official_archive(str(path), path.name, source, digest, "app.bin", tmp)
+            self.assertEqual(member, (payload, "app.bin"))
+            unpack.assert_called_once()
+
     def test_listing_fallback_reaches_page_sixteen_and_prefers_manufacturer_version(self):
         def page(url, timeout):
             index = int(url.rsplit("/", 1)[1])
