@@ -57,3 +57,17 @@ gradle -p android_trigger assembleDebug assembleDebugAndroidTest
 $app = "io.github.shengmojiaogexing.openflashtrigger"
 adb shell am instrument -w "$app.test/$app.FirmwareArchiveRunner"
 ```
+
+### Release 模式下复测 RAR 解压
+
+在专用模拟器上先按上面的步骤放好测试文件。用同一台构建机的调试证书覆盖安装本地 Release 版，保留应用私有目录和测试数据。主程序与测试程序须使用同一种构建类型。
+
+```powershell
+gradle -p android_trigger -PopenflashTestReleaseWithDebugKey=true testReleaseUnitTest assembleRelease assembleReleaseAndroidTest
+adb install -r android_trigger/app/build/outputs/apk/release/app-release.apk
+adb install -r android_trigger/app/build/outputs/apk/androidTest/release/app-release-androidTest.apk
+$app = "io.github.shengmojiaogexing.openflashtrigger"
+adb shell am instrument -w -e rarStress true "$app.test/$app.FirmwareArchiveRunner"
+```
+
+`rarStress` 让每份 RAR 额外解压三次，并核对输出。测试结束时必须看到 `repeat RAR checks` 大于零和 `errors=0`。上面的构建参数仅用于本地验收，未指定时保留原有签名配置和 Debug 测试入口。

@@ -8,17 +8,19 @@ import java.io.File
 import java.util.UUID
 
 /**
- * Opt-in, offline Android integration run. Supply an app-private vectors/
- * directory with archives.tsv and outputs.tsv. No physical flash or network.
+ * Supply an app-private vectors/ directory with archives.tsv and outputs.tsv.
+ * Offline by default. No USB commands; only liveDownloads contacts Godox.
  */
 class FirmwareArchiveRunner : Instrumentation() {
     private var archivesOnly = false
     private var liveDownloads = false
+    private var rarStress = false
 
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         archivesOnly = arguments?.getString("archivesOnly") == "true"
         liveDownloads = arguments?.getString("liveDownloads") == "true"
+        rarStress = arguments?.getString("rarStress") == "true"
         start()
     }
 
@@ -61,6 +63,7 @@ class FirmwareArchiveRunner : Instrumentation() {
         val log = StringBuilder()
         var errors = 0
         var archives = 0
+        var rarChecks = 0
         var generated = 0
         try {
             val dir = File(targetContext.filesDir, "vectors")
@@ -85,7 +88,19 @@ class FirmwareArchiveRunner : Instrumentation() {
                 val firmware = FirmwarePatcher.validatedStock(item, bytes, item.expectedFilename, official = true)
                 check(FirmwareProbe.sha256Hex(firmware) == fields[2])
                 require(FirmwareProbe.inspect(firmware, item.expectedFilename).valid)
+                if (rarStress && GodoxRar.matches(bytes)) {
+                    // Exercise repeated reads on the optimized runtime under GC pressure.
+                    repeat(3) {
+                        if (rarChecks % 8 == 0) System.gc()
+                        check(GodoxRar.extract(bytes, item).contentEquals(firmware))
+                        rarChecks++
+                    }
+                }
                 archives++
+            }
+            if (rarStress) {
+                check(rarChecks > 0) { "No RAR fixtures were exercised" }
+                log.appendLine("repeat RAR checks=$rarChecks")
             }
             if (!archivesOnly) {
                 val dual = models.values.map { it.toCatalogItem() }.filter { it.alternateStockSha256.isNotEmpty() }

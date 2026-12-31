@@ -6,6 +6,18 @@ import java.nio.ByteBuffer
 
 /** Read known Godox RARs in memory. No archive entry is ever a filesystem path. */
 internal object GodoxRar {
+    // The native reader keeps a pointer into this direct buffer until readFree.
+    // On API 26+ pin one input per synchronous worker, including during cleanup.
+    private val reading = ThreadLocal<ByteBuffer>()
+
+    private fun close(archive: Long) {
+        try {
+            Archive.readFree(archive)
+        } finally {
+            reading.remove()
+        }
+    }
+
     private val signature = byteArrayOf(0x52, 0x61, 0x72, 0x21, 0x1A, 0x07)
 
     fun matches(bytes: ByteArray) =
@@ -22,6 +34,7 @@ internal object GodoxRar {
             Archive.setCharset(archive, "UTF-8".toByteArray(Charsets.UTF_8))
             Archive.readSupportFormatRar(archive)
             Archive.readSupportFormatRar5(archive)
+            reading.set(source)
             Archive.readOpenMemory(archive, source)
             var remaining = 64L * 1024 * 1024
             repeat(1024) {
@@ -50,7 +63,7 @@ internal object GodoxRar {
             }
             throw IllegalArgumentException("RAR 内文件过多")
         } finally {
-            Archive.readFree(archive)
+            close(archive)
         }
     }
 }

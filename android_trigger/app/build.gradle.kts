@@ -31,6 +31,12 @@ android {
         }
     }
 
+    // Explicit local QA only. Keep the normal release signing configuration unchanged.
+    if (providers.gradleProperty("openflashTestReleaseWithDebugKey").orNull == "true") {
+        testBuildType = "release"
+        buildTypes.getByName("release").signingConfig = signingConfigs.getByName("debug")
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
